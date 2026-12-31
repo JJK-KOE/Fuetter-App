@@ -150,6 +150,23 @@ service cloud.firestore {
           || (request.resource.data.takenBy == null && resource.data.takenBy == me()))
         && (request.resource.data.doneBy == null || request.resource.data.doneBy == me());
     }
+    // Futterlager: Lieferungen und Zaehlungen, werden nur storniert, nie geloescht
+    match /stock/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.memberId == me()
+        && request.resource.data.componentId is string
+        && request.resource.data.at is timestamp
+        && request.resource.data.kind in ['in', 'count']
+        && request.resource.data.kg is number
+        && request.resource.data.kg >= 0
+        && request.resource.data.kg <= 100000
+        && request.resource.data.voidedBy == null;
+      allow update: if isMember()
+        && changed().hasOnly(['voidedBy'])
+        && request.resource.data.voidedBy == me()
+        && (resource.data.memberId == me() || isAdmin());
+    }
     // Geraeteadressen fuer Push. Lesen kann sie nur der Versand.
     match /pushTokens/{token} {
       allow create, update: if isMember() && request.resource.data.memberId == me();

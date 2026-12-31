@@ -8,7 +8,7 @@ const fill = (id: string, barrelId: string, n: number): Entry => ({ id, barrelId
 const base = (): Data => ({
   members: ['o', 'x', 'y'].map(id => ({ id, name: id, role: 'jaeger', active: true, absence: null })),
   barrels: [{ id: 'b', name: 'Remise', liters: 30, targetPct: 80, ownerId: 'o', active: true, location: null, createdBy: 'o', createdAt: day(0) }],
-  entries: [fill('e', 'b', 0)], claims: [], moves: [], issues: [], config: defaultConfig,
+  entries: [fill('e', 'b', 0)], claims: [], moves: [], issues: [], stock: [], config: defaultConfig,
 });
 /** Spielt mehrere Tage durch und gibt je Tag die Empfänger zurück */
 const run = (d: Data, from: number, to: number) => {
@@ -33,4 +33,4 @@ it('fasst mehrere Tonnen in einer Nachricht zusammen', () => {
   const m = planDay(d, [], day(36)).messages;
   expect(m).toHaveLength(1); expect(m[0].body).toContain('Remise und Hohlweg');
 });
-it('ist nachts still', () => { expect([6, 7, 20, 21].map(h => isQuiet(day(0, h)))).toEqual([true, false, false, true]); });
+it('ist nachts still', () => { expect([6, 7, 20, 21].map(h => isQuiet(day(0, h), defaultConfig))).toEqual([true, false, false, true]); });

@@ -18,6 +18,7 @@ export type Forecast = {
   light: Light; text: string;
   /** Kalendertage bis fällig; negativ = überfällig; null = kein Füllstand bekannt */
   dueIn: number | null; emptyAt: Date | null; levelNow: number | null; learned: number;
+  /** Verbrauch in Prozentpunkten pro Tag */ rate: number;
 };
 
 const levelAfter = (e: Entry) => (e.kind === 'fill' ? e.after! : e.before);
@@ -54,7 +55,7 @@ const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b), m = s.
 export function forecast(b: Barrel, entries: Entry[], c: Config, now: Date): Forecast {
   const list = entriesOf(b.id, entries), last = list.at(-1);
   const m = measurements(list).slice(-3);
-  if (!last) return { light: 'red', text: 'Füllstand fehlt', dueIn: null, emptyAt: null, levelNow: null, learned: 0 };
+  if (!last) return { light: 'red', text: 'Füllstand fehlt', dueIn: null, emptyAt: null, levelNow: null, learned: 0, rate: c.litersPerDay / b.liters * 100 };
 
   const winter = isWinter(now, c), due = b.targetPct / 4;
   const startRate = c.litersPerDay / b.liters * 100;
@@ -74,7 +75,7 @@ export function forecast(b: Barrel, entries: Entry[], c: Config, now: Date): For
   const text = level === 0 ? 'Leer'
     : dueIn < 0 ? `Seit ${-dueIn} ${dueIn === -1 ? 'Tag' : 'Tagen'} überfällig`
     : dueIn === 0 ? 'Heute fällig' : dueIn === 1 ? 'Morgen fällig' : `Fällig in ${dueIn} Tagen`;
-  return { light, text, dueIn: level === 0 ? Math.min(dueIn, -1) : dueIn, emptyAt: at(0), levelNow, learned: m.length };
+  return { light, text, dueIn: level === 0 ? Math.min(dueIn, -1) : dueIn, emptyAt: at(0), levelNow, learned: m.length, rate };
 }
 
 export const activeClaim = (b: Barrel, claims: Claim[], entries: Entry[], now: Date) => {

@@ -49,3 +49,6 @@ export function Sheet({ title, children, onClose, close = 'Abbrechen' }: { title
     </dialog>
   );
 }
+
+export const Head = ({ title, back, children }: { title: string; back?: () => void; children?: ReactNode }) => (
+  <header>{back && <button className="back" onClick={back}><svg width="12" height="20" viewBox="0 0 12 20" aria-hidden="true"><path d="M10 2 2 10l8 8" fill="none" stroke="currentColor" strokeWidth="3" /></svg>Zurück</button>}<h1>{title}</h1>{children}</header>);

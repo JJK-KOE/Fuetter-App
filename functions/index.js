@@ -10,9 +10,9 @@ var __export = (target, all) => {
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    for (let key2 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key2) && key2 !== except)
+        __defProp(to, key2, { get: () => from[key2], enumerable: !(desc = __getOwnPropDesc(from, key2)) || desc.enumerable });
   }
   return to;
 };
@@ -72,7 +72,7 @@ var median = (v) => {
 function forecast(b, entries, c, now) {
   const list = entriesOf(b.id, entries), last = list.at(-1);
   const m = measurements(list).slice(-3);
-  if (!last) return { light: "red", text: "F\xFCllstand fehlt", dueIn: null, emptyAt: null, levelNow: null, learned: 0 };
+  if (!last) return { light: "red", text: "F\xFCllstand fehlt", dueIn: null, emptyAt: null, levelNow: null, learned: 0, rate: c.litersPerDay / b.liters * 100 };
   const winter = isWinter(now, c), due = b.targetPct / 4;
   const startRate = c.litersPerDay / b.liters * 100;
   let rate = startRate;
@@ -87,7 +87,7 @@ function forecast(b, entries, c, now) {
   const levelNow = Math.max(0, level - rate * Math.max(0, (now.getTime() - t) / DAY));
   const light = dueIn <= 0 ? "red" : dueIn <= c.yellowDays ? "yellow" : "green";
   const text = level === 0 ? "Leer" : dueIn < 0 ? `Seit ${-dueIn} ${dueIn === -1 ? "Tag" : "Tagen"} \xFCberf\xE4llig` : dueIn === 0 ? "Heute f\xE4llig" : dueIn === 1 ? "Morgen f\xE4llig" : `F\xE4llig in ${dueIn} Tagen`;
-  return { light, text, dueIn: level === 0 ? Math.min(dueIn, -1) : dueIn, emptyAt: at(0), levelNow, learned: m.length };
+  return { light, text, dueIn: level === 0 ? Math.min(dueIn, -1) : dueIn, emptyAt: at(0), levelNow, learned: m.length, rate };
 }
 var activeClaim = (b, claims, entries, now) => {
   const c = claims.find((x) => x.id === b.id);
@@ -102,6 +102,109 @@ function duty(b, members, claims, entries, now) {
   const owner = by(b.ownerId), a = owner?.absence, today = dayKey(now);
   if (a && a.from <= today && a.until >= today && by(a.substituteId)) return { member: by(a.substituteId), why: "substitute", claim: null };
   return { member: owner ?? members.find((m) => m.active && m.role === "admin") ?? null, why: "owner", claim: null };
+}
+
+// src/types.ts
+var defaultConfig = {
+  litersPerDay: 0.5,
+  winterFrom: 11,
+  winterTo: 2,
+  yellowDays: 5,
+  feeds: [
+    { id: "mais", name: "Mais", kgPerLiter: 0.75, mix: [{ ref: "k-mais", pct: 100 }] },
+    { id: "weizen", name: "Weizenmischung", kgPerLiter: 0.75, mix: [{ ref: "k-weizen", pct: 80 }, { ref: "k-soja", pct: 15 }, { ref: "k-muschel", pct: 5 }] },
+    { id: "kueken", name: "Weizenmischung mit Putenstarter 1", kgPerLiter: 0.75, mix: [{ ref: "weizen", pct: 80 }, { ref: "k-puten", pct: 20 }] }
+  ],
+  components: [{ id: "k-mais", name: "Mais" }, { id: "k-weizen", name: "Weizen" }, { id: "k-soja", name: "Soja 447" }, { id: "k-muschel", name: "Muschelschrot" }, { id: "k-puten", name: "Putenstarter 1" }],
+  startFeedId: "mais",
+  baseFeedId: "weizen",
+  baseFrom: "",
+  phases: [{ from: "05-15", to: "08-15", feedId: "kueken" }],
+  transitionDays: 14,
+  transitionPct: 50,
+  stockLead: 14,
+  dailyAt: "07:30",
+  quietFrom: 21,
+  quietTo: 7
+};
+
+// src/feed.ts
+function fullConfig(raw) {
+  const c = { ...defaultConfig, ...raw };
+  return { ...c, feeds: c.feeds.map((f) => ({ ...f, mix: f.mix ?? defaultConfig.feeds.find((d) => d.id === f.id)?.mix ?? [] })) };
+}
+function flat(feedId, c, depth = 0) {
+  const out = {};
+  for (const p of c.feeds.find((f) => f.id === feedId)?.mix ?? []) {
+    const nested = depth < 4 && c.feeds.some((f) => f.id === p.ref) ? flat(p.ref, c, depth + 1) : { [p.ref]: 1 };
+    for (const [k, v] of Object.entries(nested)) out[k] = (out[k] ?? 0) + v * p.pct / 100;
+  }
+  return out;
+}
+function partsFor(kg, feedId, oldId, oldPct, c) {
+  const out = {}, add = (id, share) => {
+    for (const [k, v] of Object.entries(flat(id, c))) out[k] = Math.round(((out[k] ?? 0) + v * kg * share) * 1e3) / 1e3;
+  };
+  add(feedId, oldId ? 1 - oldPct / 100 : 1);
+  if (oldId) add(oldId, oldPct / 100);
+  return out;
+}
+var feedName = (id, c) => c.feeds.find((f) => f.id === id)?.name ?? "Futter";
+var density = (feedId, oldId, oldPct, c) => {
+  const d = (id) => c.feeds.find((f) => f.id === id)?.kgPerLiter ?? 0.75;
+  return oldId ? 1 / ((1 - oldPct / 100) / d(feedId) + oldPct / 100 / d(oldId)) : d(feedId);
+};
+var key = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+function feedOn(d, c) {
+  if (!c.baseFrom || key(d) < c.baseFrom) return c.startFeedId;
+  const md = key(d).slice(5);
+  return c.phases.find((p) => p.from <= p.to ? md >= p.from && md <= p.to : md >= p.from || md <= p.to)?.feedId ?? c.baseFeedId;
+}
+var shift = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+function lastChange(now, c) {
+  const cur = feedOn(now, c);
+  for (let i = 1; i <= 400; i++) {
+    const f = feedOn(shift(now, -i), c);
+    if (f !== cur) return { date: shift(now, 1 - i), from: f };
+  }
+  return null;
+}
+function nextChange(now, c) {
+  const cur = feedOn(now, c);
+  for (let i = 1; i <= 400; i++) {
+    const d = shift(now, i), f = feedOn(d, c);
+    if (f !== cur) return { date: d, to: f };
+  }
+  return null;
+}
+var oldFeedOn = (d, c) => {
+  const ch = lastChange(d, c);
+  return ch && daysBetween(ch.date, d) < c.transitionDays ? ch.from : null;
+};
+function stockLevel(id, stock, entries) {
+  const l = stock.filter((s) => s.componentId === id && !s.voidedBy).sort((a, b) => +a.at - +b.at);
+  if (!l.length) return null;
+  const count = l.filter((s) => s.kind === "count").at(-1), since = count?.at ?? l[0].at;
+  const inKg = l.filter((s) => s.kind === "in" && (count ? s.at > since : true)).reduce((n, s) => n + s.kg, 0);
+  const used = entries.filter((e) => !e.voidedBy && e.kind === "fill" && e.at > since).reduce((n, e) => n + (e.parts?.[id] ?? 0), 0);
+  return { kg: Math.max(0, (count?.kg ?? 0) + inKg - used), since };
+}
+var HORIZON = 120;
+function stockDays(data, now) {
+  const c = data.config, liters = data.barrels.filter((b) => b.active).reduce((n, b) => n + forecast(b, data.entries, c, now).rate * b.liters / 100, 0);
+  const ids = c.components.map((x) => x.id).filter((id) => c.feeds.some((f) => id in flat(f.id, c)));
+  const level = Object.fromEntries(ids.map((id) => [id, stockLevel(id, data.stock, data.entries)]));
+  const used = {}, out = {}, soon = /* @__PURE__ */ new Set();
+  for (let i = 0; i < HORIZON; i++) {
+    const d = shift(now, i), f = feedOn(d, c), old = oldFeedOn(d, c), p = 100 - c.transitionPct;
+    for (const [k, v] of Object.entries(partsFor(liters * density(f, old, p, c) * 1e3, f, old, p, c))) {
+      used[k] = (used[k] ?? 0) + v / 1e3;
+      if (i < c.stockLead) soon.add(k);
+      const have = level[k];
+      if (have && used[k] > have.kg && !(k in out)) out[k] = i;
+    }
+  }
+  return ids.map((id) => ({ id, kg: level[id]?.kg ?? null, since: level[id]?.since ?? null, days: out[id] ?? null, soon: soon.has(id) }));
 }
 
 // src/notify.ts
@@ -159,19 +262,31 @@ function planDay(data, alerts, now) {
   }
   return { messages, alerts: next };
 }
-var isQuiet = (d) => d.getHours() >= 21 || d.getHours() < 7;
-
-// src/types.ts
-var defaultConfig = {
-  litersPerDay: 0.5,
-  winterFrom: 11,
-  winterTo: 2,
-  yellowDays: 5,
-  feeds: [
-    { id: "mais", name: "Mais", kgPerLiter: 0.75 },
-    { id: "weizen", name: "Weizenmischung", kgPerLiter: 0.75 },
-    { id: "kueken", name: "Weizenmischung mit Putenstarter 1", kgPerLiter: 0.75 }
-  ]
+function planNotices(data, old, now) {
+  const c = data.config, active = data.members.filter((m) => m.active), messages = [];
+  const state = { day: dayKey(now), change: old.change, low: [] };
+  const next = nextChange(now, c);
+  if (next && daysBetween(now, next.date) <= 7 && old.change !== dayKey(next.date)) {
+    state.change = dayKey(next.date);
+    const on = next.date.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
+    active.forEach((m) => messages.push({ memberId: m.id, barrelId: null, title: `Futterwechsel am ${on}`, body: `Dann gibt es ${feedName(next.to, c)}. In den ersten ${c.transitionDays} Tagen mit dem alten Futter mischen.` }));
+  }
+  const short = stockDays(data, now).filter((s) => s.kg !== null && s.days !== null && s.days < c.stockLead);
+  state.low = short.map((s) => s.id);
+  const fresh = short.filter((s) => !old.low.includes(s.id));
+  if (fresh.length) {
+    const body = fresh.map((s) => `${c.components.find((x) => x.id === s.id)?.name}: ${s.days ? `reicht noch etwa ${s.days} ${s.days === 1 ? "Tag" : "Tage"}` : "aufgebraucht"}`).join("\n");
+    active.filter((m) => m.role === "admin").forEach((m) => messages.push({ memberId: m.id, barrelId: null, title: "Futter nachbestellen", body }));
+  }
+  return { messages, state };
+}
+var isQuiet = (d, c) => {
+  const h = d.getHours();
+  return c.quietFrom <= c.quietTo ? h >= c.quietFrom && h < c.quietTo : h >= c.quietFrom || h < c.quietTo;
+};
+var dailyDue = (now, dailyAt, lastDay) => {
+  const [h, m] = dailyAt.split(":").map(Number), late = now.getHours() * 60 + now.getMinutes() - h * 60 - m;
+  return lastDay !== dayKey(now) && late >= 0 && late < 180;
 };
 
 // functions-src/index.ts
@@ -180,6 +295,7 @@ var db = (0, import_firestore.getFirestore)();
 (0, import_v2.setGlobalOptions)({ region: "europe-west3", maxInstances: 2, memory: "256MiB" });
 var plain = (v) => v instanceof import_firestore.Timestamp ? v.toDate() : Array.isArray(v) ? v.map(plain) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v;
 var rows = async (q) => (await q.get()).docs.map((d) => ({ ...plain(d.data()), id: d.id }));
+var config = async () => fullConfig(plain((await db.doc("config/app").get()).data() ?? {}));
 async function send(messages) {
   if (!messages.length) return;
   const tokens = await rows(db.collection("pushTokens"));
@@ -208,7 +324,7 @@ async function issueMessages(issues) {
 }
 var handlungsbedarf = (0, import_firestore2.onDocumentCreated)("issues/{id}", async (event) => {
   const snap = event.data;
-  if (!snap || isQuiet(/* @__PURE__ */ new Date())) return;
+  if (!snap || isQuiet(/* @__PURE__ */ new Date(), await config())) return;
   await send(await issueMessages([{ ...plain(snap.data()), id: snap.id }]));
   await snap.ref.update({ notifiedAt: /* @__PURE__ */ new Date() });
 });
@@ -221,25 +337,35 @@ var testnachricht = (0, import_firestore2.onDocumentWritten)("pushTokens/{token}
     webpush: { headers: { Urgency: "high", TTL: "600" } }
   });
 });
-var taeglichePruefung = (0, import_scheduler.onSchedule)({ schedule: "30 7 * * *", timeZone: "Europe/Berlin" }, async () => {
-  const now = /* @__PURE__ */ new Date();
-  const [members, barrels, entries, claims, issues, alerts, cfg] = await Promise.all([
+var taeglichePruefung = (0, import_scheduler.onSchedule)({ schedule: "0,30 * * * *", timeZone: "Europe/Berlin" }, async () => {
+  const now = /* @__PURE__ */ new Date(), cfg = await config();
+  if (!isQuiet(now, cfg)) {
+    const held = (await db.collection("issues").where("doneBy", "==", null).get()).docs.filter((d) => !d.data().notifiedAt && d.createTime.toMillis() < now.getTime() - 6e5);
+    if (held.length) {
+      const batch2 = db.batch();
+      held.forEach((d) => batch2.update(d.ref, { notifiedAt: now }));
+      await batch2.commit();
+      await send(await issueMessages(held.map((d) => ({ ...plain(d.data()), id: d.id }))));
+    }
+  }
+  const ref = db.doc("state/daily"), old = { day: "", change: "", low: [], ...(await ref.get()).data() };
+  if (!dailyDue(now, cfg.dailyAt, old.day)) return;
+  const [members, barrels, entries, claims, stock, alerts] = await Promise.all([
     rows(db.collection("members")),
     rows(db.collection("barrels")),
-    rows(db.collection("entries").where("at", ">", new Date(now.getTime() - 180 * 864e5))),
+    rows(db.collection("entries").where("at", ">", new Date(now.getTime() - 400 * 864e5))),
     rows(db.collection("claims")),
-    rows(db.collection("issues").where("doneBy", "==", null)),
-    rows(db.collection("alerts")),
-    db.doc("config/app").get()
+    rows(db.collection("stock")),
+    rows(db.collection("alerts"))
   ]);
-  const data = { members, barrels, entries, claims, issues, moves: [], config: { ...defaultConfig, ...plain(cfg.data() ?? {}) } };
-  const plan = planDay(data, alerts, now), night = issues.filter((i) => !i.notifiedAt);
+  const data = { members, barrels, entries, claims, stock, issues: [], moves: [], config: cfg };
+  const plan = planDay(data, alerts, now), notices = planNotices(data, old, now);
   const batch = db.batch();
   alerts.filter((a) => !plan.alerts.some((x) => x.id === a.id)).forEach((a) => batch.delete(db.doc("alerts/" + a.id)));
   plan.alerts.forEach(({ id, ...a }) => batch.set(db.doc("alerts/" + id), a));
-  night.forEach((i) => batch.update(db.doc("issues/" + i.id), { notifiedAt: now }));
+  batch.set(ref, notices.state);
   await batch.commit();
-  await send([...plan.messages, ...night.length ? await issueMessages(night) : []]);
+  await send([...plan.messages, ...notices.messages]);
 });
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {

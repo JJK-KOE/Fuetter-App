@@ -5,8 +5,9 @@ import { setGlobalOptions } from 'firebase-functions/v2';
 import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { logger } from 'firebase-functions';
-import { isQuiet, planDay, type Alert, type Message } from '../src/notify';
-import { defaultConfig, type Data, type Issue } from '../src/types';
+import { fullConfig } from '../src/feed';
+import { dailyDue, isQuiet, planDay, planNotices, type Alert, type Message, type NoticeState } from '../src/notify';
+import type { Data, Issue } from '../src/types';
 
 initializeApp();
 const db = getFirestore();
@@ -16,6 +17,8 @@ const plain = (v: unknown): unknown =>
   v instanceof Timestamp ? v.toDate() : Array.isArray(v) ? v.map(plain)
     : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v;
 const rows = async <T>(q: FirebaseFirestore.Query<DocumentData>) => (await q.get()).docs.map(d => ({ ...(plain(d.data()) as object), id: d.id }) as T);
+
+const config = async () => fullConfig(plain((await db.doc('config/app').get()).data() ?? {}) as object);
 
 async function send(messages: Message[]) {
   if (!messages.length) return;
@@ -49,7 +52,7 @@ async function issueMessages(issues: Issue[]): Promise<Message[]> {
 /** Neuer Handlungsbedarf: sofort an alle anderen, nachts erst am Morgen */
 export const handlungsbedarf = onDocumentCreated('issues/{id}', async event => {
   const snap = event.data;
-  if (!snap || isQuiet(new Date())) return;
+  if (!snap || isQuiet(new Date(), await config())) return;
   await send(await issueMessages([{ ...(plain(snap.data()) as Issue), id: snap.id }]));
   await snap.ref.update({ notifiedAt: new Date() });
 });
@@ -65,23 +68,35 @@ export const testnachricht = onDocumentWritten('pushTokens/{token}', async event
   });
 });
 
-/** Jeden Morgen: fällige Tonnen und nächtlicher Handlungsbedarf */
-export const taeglichePruefung = onSchedule({ schedule: '30 7 * * *', timeZone: 'Europe/Berlin' }, async () => {
-  const now = new Date();
-  const [members, barrels, entries, claims, issues, alerts, cfg] = await Promise.all([
+/** Läuft alle 30 Minuten: Handlungsbedarf nach der Nachtruhe nachholen, zur eingestellten Uhrzeit alles prüfen */
+export const taeglichePruefung = onSchedule({ schedule: '0,30 * * * *', timeZone: 'Europe/Berlin' }, async () => {
+  const now = new Date(), cfg = await config();
+  if (!isQuiet(now, cfg)) {
+    // Ganz neue Meldungen verschickt handlungsbedarf selbst
+    const held = (await db.collection('issues').where('doneBy', '==', null).get()).docs.filter(d => !d.data().notifiedAt && d.createTime.toMillis() < now.getTime() - 600_000);
+    if (held.length) {
+      const batch = db.batch();
+      held.forEach(d => batch.update(d.ref, { notifiedAt: now }));
+      await batch.commit();
+      await send(await issueMessages(held.map(d => ({ ...(plain(d.data()) as Issue), id: d.id }))));
+    }
+  }
+
+  const ref = db.doc('state/daily'), old: NoticeState = { day: '', change: '', low: [], ...(await ref.get()).data() };
+  if (!dailyDue(now, cfg.dailyAt, old.day)) return;
+  const [members, barrels, entries, claims, stock, alerts] = await Promise.all([
     rows<Data['members'][0]>(db.collection('members')), rows<Data['barrels'][0]>(db.collection('barrels')),
-    rows<Data['entries'][0]>(db.collection('entries').where('at', '>', new Date(now.getTime() - 180 * 86_400_000))),
-    rows<Data['claims'][0]>(db.collection('claims')), rows<Issue & { notifiedAt?: Date }>(db.collection('issues').where('doneBy', '==', null)),
-    rows<Alert>(db.collection('alerts')), db.doc('config/app').get(),
+    rows<Data['entries'][0]>(db.collection('entries').where('at', '>', new Date(now.getTime() - 400 * 86_400_000))),
+    rows<Data['claims'][0]>(db.collection('claims')), rows<Data['stock'][0]>(db.collection('stock')), rows<Alert>(db.collection('alerts')),
   ]);
-  const data: Data = { members, barrels, entries, claims, issues, moves: [], config: { ...defaultConfig, ...(plain(cfg.data() ?? {}) as object) } };
-  const plan = planDay(data, alerts, now), night = issues.filter(i => !i.notifiedAt);
+  const data: Data = { members, barrels, entries, claims, stock, issues: [], moves: [], config: cfg };
+  const plan = planDay(data, alerts, now), notices = planNotices(data, old, now);
 
   // Erst merken, dann senden: lieber einmal zu wenig als mehrfach dieselbe Nachricht
   const batch = db.batch();
   alerts.filter(a => !plan.alerts.some(x => x.id === a.id)).forEach(a => batch.delete(db.doc('alerts/' + a.id)));
   plan.alerts.forEach(({ id, ...a }) => batch.set(db.doc('alerts/' + id), a));
-  night.forEach(i => batch.update(db.doc('issues/' + i.id), { notifiedAt: now }));
+  batch.set(ref, notices.state);
   await batch.commit();
-  await send([...plan.messages, ...(night.length ? await issueMessages(night) : [])]);
+  await send([...plan.messages, ...notices.messages]);
 });

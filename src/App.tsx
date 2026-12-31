@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { activeClaim, dayKey, duty, endOfDay, entriesOf, fillSince, forecast, kgFor, num, parseNum, type Duty, type Forecast } from './logic';
 import { newId, type Backend, type Barrel, type Config, type Data, type Entry, type Issue, type Loc, type Member, type Op, type PushState, type State } from './types';
-import { Drum, Sheet, Slider, Status } from './ui';
+import { isQuiet } from './notify';
+import { density, feedName, partsFor, suggest } from './feed';
+import { FeedPage, FeedPlan } from './FeedPage';
+import { RevierMap, type Pin } from './map';
+import { Head, Drum, Sheet, Slider, Status } from './ui';
 
-type Page = { p: 'list' } | { p: 'more' } | { p: 'barrel' | 'fill' | 'level' | 'edit' | 'issue'; id: string } | { p: 'new' } | { p: 'hunters' } | { p: 'settings' };
-type Row = { b: Barrel; f: Forecast; d: Duty };
-type Ctx = { data: Data; me: Member; admin: boolean; now: Date; rows: Row[]; go: (p: Page) => void; back: () => void; save: (ops: Op[], msg: string) => void; toast: (s: string) => void; logout: () => void; backend: Backend; oldRules: boolean; push: PushState; setPush: (p: PushState) => void };
+export type Page = { p: 'list' } | { p: 'map' } | { p: 'feed' } | { p: 'plan' } | { p: 'more' } | { p: 'barrel' | 'fill' | 'level' | 'edit' | 'issue'; id: string } | { p: 'new' } | { p: 'hunters' } | { p: 'settings' };
+export type Row = { b: Barrel; f: Forecast; d: Duty };
+export type Ctx = { data: Data; me: Member; admin: boolean; now: Date; rows: Row[]; go: (p: Page) => void; back: () => void; save: (ops: Op[], msg: string) => void; toast: (s: string) => void; logout: () => void; backend: Backend; oldRules: boolean; push: PushState; setPush: (p: PushState) => void };
 
 const short = (d: Date) => d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
 const long = (d: Date) => d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ', ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -115,19 +119,22 @@ function Main({ backend, demo, data, meId, oldRules }: { backend: Backend; demo:
     .sort((x, y) => (x.f.dueIn ?? -999) - (y.f.dueIn ?? -999) || x.b.name.localeCompare(y.b.name, 'de')), [data, now]);
   if (!me) return <main className="gate"><h1>Einen Moment</h1></main>;
   const barrel = 'id' in page ? data.barrels.find(b => b.id === page.id) : undefined;
-  const waiting = data.entries.some(e => e.pending) || data.issues.some(i => i.pending) || data.barrels.some(b => (b as { pending?: boolean }).pending);
+  const waiting = data.entries.some(e => e.pending) || data.issues.some(i => i.pending) || data.stock.some(i => i.pending) || data.barrels.some(b => (b as { pending?: boolean }).pending);
   const logout = () => {
     if (waiting) return toast('Es gibt noch Einträge, die nicht übertragen sind. Melde dich ab, sobald du wieder Netz hast.');
     if (demo) return toast('In der Vorschau gibt es keine Anmeldung.');
     backend.logout().catch(() => toast('Abmelden hat nicht geklappt. Versuch es noch einmal.'));
   };
   const ctx: Ctx = { data, me, admin: me.role === 'admin', now, rows, go, back, save, toast, logout, backend, oldRules, push, setPush };
-  const top = page.p === 'list' || page.p === 'more';
+  const tabs = [['list', 'Tonnen'], ['map', 'Karte'], ['feed', 'Futter'], ['more', 'Mehr']] as const, top = tabs.some(t => t[0] === page.p);
   return (
     <div className="app">
       {(!online || waiting) && <p className="net" role="status">{!online ? 'Kein Netz. Einträge werden später übertragen.' : 'Einträge werden noch übertragen.'}</p>}
       {demo && <p className="net">Vorschau mit Beispieldaten. Nach dem Neuladen beginnt sie von vorn.</p>}
       {page.p === 'list' && <List {...ctx} />}
+      {page.p === 'map' && <MapPage {...ctx} />}
+      {page.p === 'feed' && <FeedPage {...ctx} />}
+      {page.p === 'plan' && ctx.admin && <FeedPlan {...ctx} />}
       {page.p === 'more' && <More {...ctx} />}
       {page.p === 'barrel' && barrel && <Detail {...ctx} b={barrel} />}
       {page.p === 'fill' && barrel && <Fill key={barrel.id} {...ctx} b={barrel} />}
@@ -138,12 +145,9 @@ function Main({ backend, demo, data, meId, oldRules }: { backend: Backend; demo:
       {page.p === 'hunters' && ctx.admin && <Hunters {...ctx} />}
       {page.p === 'settings' && ctx.admin && <Settings {...ctx} />}
       {msg && <p className="toast" role="status">{msg}</p>}
-      {top && <nav aria-label="Bereiche"><button aria-current={page.p === 'list'} onClick={() => tab({ p: 'list' })}>Tonnen</button><button aria-current={page.p === 'more'} onClick={() => tab({ p: 'more' })}>Mehr</button></nav>}
+      {top && <nav aria-label="Bereiche">{tabs.map(([p, t]) => <button key={p} aria-current={page.p === p} onClick={() => tab({ p })}>{t}</button>)}</nav>}
     </div>);
 }
-
-const Head = ({ title, back, children }: { title: string; back?: () => void; children?: React.ReactNode }) => (
-  <header>{back && <button className="back" onClick={back}><svg width="12" height="20" viewBox="0 0 12 20" aria-hidden="true"><path d="M10 2 2 10l8 8" fill="none" stroke="currentColor" strokeWidth="3" /></svg>Zurück</button>}<h1>{title}</h1>{children}</header>);
 
 const who = (d: Duty, me: Member) => {
   const n = d.member ? (d.member.id === me.id ? 'Du' : d.member.name) : 'Niemand';
@@ -186,6 +190,14 @@ function List({ rows, me, go, data, push }: Ctx) {
     </main></>);
 }
 
+const pinsOf = (rows: Row[]): Pin[] => rows.filter(r => r.b.location).map(({ b, f }) => ({ id: b.id, name: b.name, loc: b.location!, light: f.light, sign: f.dueIn === null ? '?' : f.light === 'red' ? '!' : String(f.dueIn) }));
+function MapPage({ rows, go }: Ctx) {
+  const none = rows.filter(r => !r.b.location);
+  return (<><Head title="Karte"><p>Die Zahl zeigt, in wie vielen Tagen die Tonne fällig ist.</p></Head>
+    <RevierMap pins={pinsOf(rows)} onOpen={id => go({ p: 'barrel', id })} />
+    {!!none.length && <main><h2>Noch ohne Standort</h2><ul className="log">{none.map(({ b }) => <li key={b.id}><strong>{b.name}</strong><button className="plain" onClick={() => go({ p: 'edit', id: b.id })}>Standort setzen</button></li>)}</ul></main>}</>);
+}
+
 function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }) {
   const [sheet, setSheet] = useState<'claim' | Entry | null>(null);
   const f = forecast(b, data.entries, data.config, now), d = duty(b, data.members, data.claims, data.entries, now);
@@ -223,7 +235,7 @@ function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }
       <button className="second" onClick={() => go({ p: 'issue', id: b.id })}>Handlungsbedarf melden</button>
       <h2>Verlauf</h2>
       <ul className="log">{list.map(e => <li key={e.id}><div><strong>{e.kind === 'fill' ? `Befüllt von ${e.before} auf ${e.after} %` : `Füllstand ${e.before} %`}</strong>
-        <small>{long(e.at)}, {name(e.memberId)}{e.kg !== null ? `, ${num(e.kg)} kg ${data.config.feeds.find(x => x.id === e.feedId)?.name ?? ''}` : ''}{e.pending ? ', wird noch übertragen' : ''}</small>
+        <small>{long(e.at)}, {name(e.memberId)}{e.kg !== null ? `, ${num(e.kg)} kg ${feedName(e.feedId, data.config)}${e.oldFeedId ? `, gemischt mit ${feedName(e.oldFeedId, data.config)}` : ''}` : ''}{e.pending ? ', wird noch übertragen' : ''}</small>
         {e.note && <p>{e.note}</p>}</div>
         {(e.memberId === me.id || admin) && <button className="plain" onClick={() => setSheet(e)}>Löschen</button>}</li>)}
         {!list.length && <li>Noch keine Einträge.</li>}</ul>
@@ -259,17 +271,17 @@ function Report({ b, me, back, save }: Ctx & { b: Barrel }) {
     <button className="main" disabled={!text.trim()} onClick={() => { save([issueOp(b.id, me.id, text.trim())], 'Handlungsbedarf gemeldet.'); back(); }}>Handlungsbedarf melden</button></main></>);
 }
 
-function Fill({ b, data, me, back, save }: Ctx & { b: Barrel }) {
-  const feeds = data.config.feeds, prev = [...entriesOf(b.id, data.entries)].reverse().find(e => e.kind === 'fill' && feeds.some(f => f.id === e.feedId))
-    ?? [...data.entries].filter(e => e.kind === 'fill' && !e.voidedBy && feeds.some(f => f.id === e.feedId)).sort((x, y) => +y.at - +x.at)[0];
+function Fill({ b, data, me, now, back, save }: Ctx & { b: Barrel }) {
+  const c = data.config, feeds = c.feeds, tip = suggest(b.id, data.entries, c, now);
   const [before, setBefore] = useState<number | null>(null), [after, setAfter] = useState(b.targetPct);
-  const [feedId, setFeed] = useState(prev?.feedId ?? feeds[0].id), [kgText, setKg] = useState<string | null>(null), [note, setNote] = useState(''), [todo, setTodo] = useState(false);
-  const auto = kgFor(b.liters, before ?? 0, after, feeds.find(f => f.id === feedId)?.kgPerLiter ?? .75);
+  const [feedId, setFeed] = useState(tip.feedId), [mixOld, setMixOld] = useState(true), [kgText, setKg] = useState<string | null>(null), [note, setNote] = useState(''), [todo, setTodo] = useState(false);
+  const canMix = !!tip.oldId && feedId === tip.feedId, oldId = canMix && mixOld ? tip.oldId : null, oldPct = 100 - c.transitionPct;
+  const auto = kgFor(b.liters, before ?? 0, after, density(feedId, oldId, oldPct, c));
   const kg = kgText === null ? auto : parseNum(kgText);
   const problem = before === null ? 'Stelle zuerst ein, wie voll die Tonne war.' : after <= before ? 'Nach dem Befüllen muss mehr drin sein als vorher.' : kg === null || kg <= 0 || kg > 5000 ? 'Prüfe die Menge in kg.' : '';
   const submit = () => {
     if (problem) return;
-    save([{ type: 'set', col: 'entries', id: newId(), data: { barrelId: b.id, memberId: me.id, at: new Date(), kind: 'fill', before, after, feedId, kg, note: note.trim(), voidedBy: null } }, ...(todo && note.trim() ? [issueOp(b.id, me.id, note.trim())] : [])], `${b.name}: Befüllung gespeichert.`);
+    save([{ type: 'set', col: 'entries', id: newId(), data: { barrelId: b.id, memberId: me.id, at: new Date(), kind: 'fill', before, after, feedId, oldFeedId: oldId, oldPct: oldId ? oldPct : null, kg, parts: partsFor(kg!, feedId, oldId, oldPct, c), note: note.trim(), voidedBy: null } }, ...(todo && note.trim() ? [issueOp(b.id, me.id, note.trim())] : [])], `${b.name}: Befüllung gespeichert.`);
     back();
   };
   return (<><Head title={`${b.name} befüllen`} back={back} /><main>
@@ -277,6 +289,8 @@ function Fill({ b, data, me, back, save }: Ctx & { b: Barrel }) {
     <Slider label="So voll ist sie jetzt" value={after} onChange={setAfter} liters={b.liters} target={b.targetPct} />
     <div className="pair"><label>Futter<select value={feedId} onChange={e => setFeed(e.target.value)}>{feeds.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
       <label>Menge in kg<input inputMode="decimal" value={kgText ?? (before === null ? '' : num(auto))} placeholder="wird berechnet" onChange={e => setKg(e.target.value || null)} /></label></div>
+    {canMix && <label className="check"><input type="checkbox" checked={mixOld} onChange={e => setMixOld(e.target.checked)} />Futterumstellung: {num(oldPct)} % {feedName(tip.oldId, c)} untermischen</label>}
+    {!problem && <p className="hint">{Object.entries(partsFor(kg!, feedId, oldId, oldPct, c)).map(([k, v]) => `${num(Math.round(v * 10) / 10)} kg ${c.components.find(x => x.id === k)?.name ?? k}`).join(', ')}</p>}
     <NoteField {...{ note, setNote, todo, setTodo }} />
     <div className="dock">{problem && <p className="hint">{problem}</p>}<button className="main" disabled={!!problem} onClick={submit}>Befüllung speichern</button></div>
   </main></>);
@@ -293,9 +307,9 @@ function Level({ b, me, back, save }: Ctx & { b: Barrel }) {
     }}>Füllstand speichern</button></main></>);
 }
 
-function Edit({ b, data, me, admin, back, save }: Ctx & { b?: Barrel }) {
+function Edit({ b, data, me, admin, rows, back, save }: Ctx & { b?: Barrel }) {
   const [name, setName] = useState(b?.name ?? ''), [liters, setLiters] = useState(b ? num(b.liters) : ''), [target, setTarget] = useState(b?.targetPct ?? 75);
-  const [owner, setOwner] = useState(b?.ownerId ?? me.id), [loc, setLoc] = useState<Loc | null>(b?.location ?? null), [gps, setGps] = useState(''), [ask, setAsk] = useState(false);
+  const [owner, setOwner] = useState(b?.ownerId ?? me.id), [loc, setLoc] = useState<Loc | null>(b?.location ?? null), [gps, setGps] = useState(''), [ask, setAsk] = useState(false), [onMap, setOnMap] = useState(false);
   const l = parseNum(liters), ok = name.trim() && l && l > 0 && l <= 5000;
   const locate = () => {
     if (!navigator.geolocation) return setGps('Dieses Gerät kann den Standort nicht bestimmen.');
@@ -318,7 +332,9 @@ function Edit({ b, data, me, admin, back, save }: Ctx & { b?: Barrel }) {
     <label>Stammjäger<select value={owner} disabled={!!b && !admin} onChange={e => setOwner(e.target.value)}>{data.members.filter(m => m.active || m.id === owner).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
       {b && !admin && <small>Den Stammjäger kann nur der Admin ändern.</small>}</label>
     <fieldset className="loc"><legend>Standort</legend><p role="status">{gps || (loc ? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}` : 'Noch nicht gesetzt. Stell dich direkt neben die Tonne.')}</p>
-      <button type="button" className="second" onClick={locate}>{loc ? 'Hierher versetzen' : 'Aktuellen Standort übernehmen'}</button></fieldset>
+      <button type="button" className="second" onClick={locate}>{loc ? 'Hierher versetzen' : 'Aktuellen Standort übernehmen'}</button>
+      {onMap ? <><p>Tippe auf die Stelle oder ziehe die Markierung dorthin.</p><RevierMap pins={pinsOf(rows.filter(r => r.b.id !== b?.id))} pick={loc} onPick={x => { setLoc(x); setGps(''); }} /></>
+        : <button type="button" className="second" onClick={() => setOnMap(true)}>Auf der Karte setzen</button>}</fieldset>
     <button className="main" disabled={!ok} onClick={submit}>{b ? 'Tonne speichern' : 'Tonne anlegen'}</button>
     {b && admin && <button className="plain" onClick={() => setAsk(true)}>{b.active ? 'Tonne stilllegen' : 'Tonne wieder in Betrieb nehmen'}</button>}
     {ask && b && <Sheet title={b.active ? `${b.name} stilllegen?` : `${b.name} wieder nutzen?`} onClose={() => setAsk(false)}>
@@ -336,10 +352,10 @@ function PushBox({ backend, push, setPush, toast, admin, oldRules }: Pick<Ctx, '
     unsupported: 'Dieser Browser kann keine Push-Nachrichten empfangen.',
     denied: 'Mitteilungen sind für diese App gesperrt. Erlaube sie in den Einstellungen des Handys und öffne die App neu.',
     off: 'Du bekommst eine Nachricht, wenn Tonnen fällig sind oder jemand Handlungsbedarf meldet. Nachts bleibt es ruhig.',
-    on: 'Auf diesem Handy eingeschaltet. Fällige Tonnen kommen morgens, Handlungsbedarf sofort, nachts bleibt es ruhig.',
+    on: 'Auf diesem Handy eingeschaltet. Fällige Tonnen kommen einmal am Tag, Handlungsbedarf sofort, nachts bleibt es ruhig.',
   };
   return <><h2>Push-Nachrichten</h2>
-    {admin && oldRules && <p className="err">Die Zugriffsregeln in Firebase sind veraltet. Handlungsbedarf und Push funktionieren erst, wenn du sie aktualisiert hast.</p>}
+    {admin && oldRules && <p className="err">Die Zugriffsregeln in Firebase sind veraltet. Neue Funktionen wie das Futterlager gehen erst, wenn du sie aktualisiert hast.</p>}
     <p>{text[push]}</p>
     {push === 'off' && <button className="main" disabled={busy} onClick={() => run(() => backend.pushOn(), 'Eingeschaltet. Gleich kommt eine Testnachricht.')}>{busy ? 'Einen Moment' : 'Push einschalten'}</button>}
     {push === 'on' && <div className="pair"><button className="second" disabled={busy} onClick={() => run(() => backend.pushTest(), 'Testnachricht ist unterwegs.')}>Testnachricht</button><button className="second" disabled={busy} onClick={() => run(() => backend.pushOff(), 'Push ausgeschaltet.')}>Ausschalten</button></div>}</>;
@@ -361,9 +377,8 @@ function More({ data, me, admin, now, go, save, toast, logout, backend, push, se
       <div className="pair"><label>Von<input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Bis<input type="date" min={from} value={until} onChange={e => setUntil(e.target.value)} /></label></div>
       <label>Vertretung<select value={sub} onChange={e => setSub(e.target.value)}><option value="">Bitte wählen</option>{others.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
       <button className="second" disabled={!from || !until || !sub} onClick={() => until < from || until < today ? toast('Das Ende liegt vor dem Beginn oder in der Vergangenheit.') : set({ from, until, substituteId: sub }, 'Vertretung eingetragen.')}>Vertretung eintragen</button></>}
-    {admin && <><h2>Verwaltung</h2><button className="second" onClick={() => go({ p: 'hunters' })}>Jäger und Einladungen</button><button className="second" onClick={() => go({ p: 'settings' })}>Futterarten und Zeiten</button></>}
+    {admin && <><h2>Verwaltung</h2><button className="second" onClick={() => go({ p: 'hunters' })}>Jäger und Einladungen</button><button className="second" onClick={() => go({ p: 'plan' })}>Futterplan und Mischungen</button><button className="second" onClick={() => go({ p: 'settings' })}>Benachrichtigungen und Verbrauch</button></>}
     {!!retired.length && <><h2>Stillgelegte Tonnen</h2><ul className="log">{retired.map(b => <li key={b.id}><strong>{b.name}</strong><button className="plain" onClick={() => go({ p: 'edit', id: b.id })}>Ansehen</button></li>)}</ul></>}
-    {data.barrels.some(b => b.location) && <p className="hint">Karte, Mischrechner und Futterlager folgen in den nächsten Schritten.</p>}
     <h2>Konto</h2><button className="second" onClick={() => setAsk(true)}>Abmelden</button>
     {ask && <Sheet title="Abmelden?" onClose={() => setAsk(false)}><p>Zum Anmelden brauchst du wieder deine E-Mail und dein Passwort.</p><button className="main" onClick={() => { setAsk(false); logout(); }}>Abmelden</button></Sheet>}
   </main></>);
@@ -397,24 +412,25 @@ function Hunters({ data, me, back, save, toast }: Ctx) {
   </main></>);
 }
 
-const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+export const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+const HOURS = Array.from({ length: 24 }, (_, i) => i), HALVES = Array.from({ length: 48 }, (_, i) => `${String(i >> 1).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
 function Settings({ data, back, save }: Ctx) {
-  const c = data.config, [v, setV] = useState({ l: num(1 / c.litersPerDay), y: num(c.yellowDays), f: c.winterFrom, t: c.winterTo });
-  const [feeds, setFeeds] = useState(c.feeds.map(f => ({ ...f, kg: num(f.kgPerLiter) })));
+  const c = data.config, [v, setV] = useState({ l: num(1 / c.litersPerDay), y: num(c.yellowDays), f: c.winterFrom, t: c.winterTo, at: c.dailyAt, qf: c.quietFrom, qt: c.quietTo });
   const day = (s: string, min: number) => { const n = parseNum(s); return n !== null && n >= min && n <= 90 ? n : null; };
-  const l = day(v.l, 0.05), y = day(v.y, 0), kgs = feeds.map(f => parseNum(f.kg)), ok = l && y !== null && feeds.every((f, i) => f.name.trim() && kgs[i] && kgs[i]! > 0 && kgs[i]! <= 3);
+  const l = day(v.l, 0.05), y = day(v.y, 0), clash = isQuiet(new Date(2026, 0, 1, ...(v.at.split(':').map(Number) as [number, number])), { quietFrom: v.qf, quietTo: v.qt });
   const month = (k: 'f' | 't', label: string) => <label>{label}<select value={v[k]} onChange={e => setV({ ...v, [k]: +e.target.value })}>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select></label>;
-  return (<><Head title="Futterarten und Zeiten" back={back} /><main>
-    <h2>Futterarten</h2><p>Wiegt einen Liter ab und tragt das Gewicht ein. 0,75 kg ist nur eine Schätzung.</p>
-    {feeds.map((f, i) => <div className="feed" key={f.id}><label>Futter<input value={f.name} maxLength={60} onChange={e => setFeeds(feeds.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} /></label>
-      <label>kg je Liter<input inputMode="decimal" value={f.kg} onChange={e => setFeeds(feeds.map((x, j) => j === i ? { ...x, kg: e.target.value } : x))} /></label></div>)}
-    <button className="second" onClick={() => setFeeds([...feeds, { id: newId(), name: '', kgPerLiter: .75, kg: '0,75' }])}>Futterart hinzufügen</button>
+  const hour = (k: 'qf' | 'qt', label: string) => <label>{label}<select value={v[k]} onChange={e => setV({ ...v, [k]: +e.target.value })}>{HOURS.map(h => <option key={h} value={h}>{h} Uhr</option>)}</select></label>;
+  return (<><Head title="Benachrichtigungen und Verbrauch" back={back} /><main>
+    <h2>Push-Nachrichten</h2>
+    <label>Tägliche Prüfung der Tonnen<select value={v.at} onChange={e => setV({ ...v, at: e.target.value })}>{HALVES.map(h => <option key={h} value={h}>{h} Uhr</option>)}</select></label>
+    <div className="pair">{hour('qf', 'Nachtruhe ab')}{hour('qt', 'Nachtruhe bis')}</div>
+    {clash ? <p className="err">Die tägliche Prüfung liegt in der Nachtruhe. Wähle eine andere Uhrzeit.</p> : <p>{v.qf === v.qt ? 'Keine Nachtruhe: Handlungsbedarf kommt rund um die Uhr sofort.' : 'Handlungsbedarf kommt sofort, während der Nachtruhe erst danach.'} Die Zeiten gelten für alle Jäger.</p>}
+    <label>Gelb ab so vielen Tagen vor dem Fälligwerden<input inputMode="numeric" value={v.y} onChange={e => setV({ ...v, y: e.target.value })} /></label>
     <h2>Futterverbrauch</h2><p>Diese Annahme gilt für jede Tonne, bis die App dort genug Messungen hat.</p>
     <label>1 Liter reicht für so viele Tage<input inputMode="decimal" value={v.l} onChange={e => setV({ ...v, l: e.target.value })} /></label>
     <p>Beginnt oder endet der Winter, schätzt die App vorsichtiger, bis neue Messungen da sind.</p>
     <div className="pair">{month('f', 'Winter ab')}{month('t', 'Winter bis Ende')}</div>
-    <label>Gelb ab so vielen Tagen vorher<input inputMode="numeric" value={v.y} onChange={e => setV({ ...v, y: e.target.value })} /></label>
-    <button className="main" disabled={!ok} onClick={() => { const cfg: Config = { litersPerDay: 1 / l!, yellowDays: y!, winterFrom: v.f, winterTo: v.t, feeds: feeds.map((f, i) => ({ id: f.id, name: f.name.trim(), kgPerLiter: kgs[i]! })) };
+    <button className="main" disabled={!l || y === null || clash} onClick={() => { const cfg: Partial<Config> = { litersPerDay: 1 / l!, yellowDays: y!, winterFrom: v.f, winterTo: v.t, dailyAt: v.at, quietFrom: v.qf, quietTo: v.qt };
       save([{ type: 'update', col: 'config', id: 'app', data: cfg }], 'Einstellungen gespeichert.'); back(); }}>Einstellungen speichern</button>
   </main></>);
 }

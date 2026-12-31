@@ -1,5 +1,6 @@
-import { activeClaim, daysBetween, duty, entriesOf, forecast } from './logic';
-import type { Data } from './types';
+import { feedName, nextChange, stockDays } from './feed';
+import { activeClaim, dayKey, daysBetween, duty, entriesOf, forecast } from './logic';
+import type { Config, Data } from './types';
 
 /** Merkt sich je Tonne, wer im laufenden Füllzyklus schon benachrichtigt wurde */
 export type Alert = { id: string; cycle: string; askedAt: Date | null; ownerAt: Date | null; redAt: Date | null };
@@ -58,5 +59,34 @@ export function planDay(data: Data, alerts: Alert[], now: Date): { messages: Mes
   return { messages, alerts: next };
 }
 
-/** Nachtruhe von 21 bis 7 Uhr */
-export const isQuiet = (d: Date) => d.getHours() >= 21 || d.getHours() < 7;
+/** Merkt sich, welche Hinweise zu Futterwechsel und Lager schon verschickt sind */
+export type NoticeState = { day: string; change: string; low: string[] };
+export function planNotices(data: Data, old: NoticeState, now: Date): { messages: Message[]; state: NoticeState } {
+  const c = data.config, active = data.members.filter(m => m.active), messages: Message[] = [];
+  const state: NoticeState = { day: dayKey(now), change: old.change, low: [] };
+  const next = nextChange(now, c);
+  if (next && daysBetween(now, next.date) <= 7 && old.change !== dayKey(next.date)) {
+    state.change = dayKey(next.date);
+    const on = next.date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+    active.forEach(m => messages.push({ memberId: m.id, barrelId: null, title: `Futterwechsel am ${on}`, body: `Dann gibt es ${feedName(next.to, c)}. In den ersten ${c.transitionDays} Tagen mit dem alten Futter mischen.` }));
+  }
+  const short = stockDays(data, now).filter(s => s.kg !== null && s.days !== null && s.days < c.stockLead);
+  state.low = short.map(s => s.id);
+  const fresh = short.filter(s => !old.low.includes(s.id));
+  if (fresh.length) {
+    const body = fresh.map(s => `${c.components.find(x => x.id === s.id)?.name}: ${s.days ? `reicht noch etwa ${s.days} ${s.days === 1 ? 'Tag' : 'Tage'}` : 'aufgebraucht'}`).join('\n');
+    active.filter(m => m.role === 'admin').forEach(m => messages.push({ memberId: m.id, barrelId: null, title: 'Futter nachbestellen', body }));
+  }
+  return { messages, state };
+}
+
+/** Nachtruhe; gleiche Stunden bedeuten: keine */
+export const isQuiet = (d: Date, c: Pick<Config, 'quietFrom' | 'quietTo'>) => {
+  const h = d.getHours();
+  return c.quietFrom <= c.quietTo ? h >= c.quietFrom && h < c.quietTo : h >= c.quietFrom || h < c.quietTo;
+};
+/** Ist die tägliche Prüfung jetzt dran? Verpasste Läufe werden bis zu drei Stunden nachgeholt. */
+export const dailyDue = (now: Date, dailyAt: string, lastDay: string) => {
+  const [h, m] = dailyAt.split(':').map(Number), late = now.getHours() * 60 + now.getMinutes() - h * 60 - m;
+  return lastDay !== dayKey(now) && late >= 0 && late < 180;
+};

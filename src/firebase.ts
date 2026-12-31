@@ -8,6 +8,7 @@ import {
 } from 'firebase/firestore';
 import { firebaseConfig } from './firebase-config';
 import { dropToken, fetchToken, pushState, savedToken } from './push';
+import { fullConfig } from './feed';
 import { defaultConfig, newId, type Backend, type Data, type Op, type State } from './types';
 
 const plain = (v: unknown): unknown =>
@@ -50,12 +51,12 @@ export function firebaseBackend(): Backend {
     setTimeout(() => renewToken().catch(() => {}), 4000);
     const part: Partial<Data> = {};
     const push = () => {
-      if (part.members && part.barrels && part.entries && part.claims && part.moves && part.issues && part.config)
+      if (part.members && part.barrels && part.entries && part.claims && part.moves && part.issues && part.stock && part.config)
         emit({ phase: 'ready', meId, data: { ...part } as Data, oldRules });
     };
     const fail = (e: { code?: string }) =>
       emit(e.code === 'permission-denied' ? { phase: 'blocked' } : { phase: 'error', message: 'Die Daten konnten nicht geladen werden. Bitte lade die App neu.' });
-    const since = new Date(Date.now() - 180 * 86_400_000);
+    const since = new Date(Date.now() - 400 * 86_400_000);
     for (const c of ['members', 'barrels', 'entries', 'claims', 'moves'] as const) {
       const ref = collection(db, c);
       onSnapshot(c === 'entries' ? query(ref, where('at', '>', since)) : ref, { includeMetadataChanges: true }, s => {
@@ -66,12 +67,13 @@ export function firebaseBackend(): Backend {
       }, fail);
     }
     // Fehlen die neuen Regeln noch, läuft der Rest der App normal weiter
-    onSnapshot(collection(db, 'issues'), { includeMetadataChanges: true }, s => {
-      part.issues = s.docs.map(d => ({ ...(plain(d.data()) as object), id: d.id, pending: d.metadata.hasPendingWrites })) as Data['issues'];
-      push();
-    }, () => { oldRules = true; part.issues = []; push(); });
+    for (const c of ['issues', 'stock'] as const)
+      onSnapshot(collection(db, c), { includeMetadataChanges: true }, s => {
+        (part as Record<string, unknown>)[c] = s.docs.map(d => ({ ...(plain(d.data()) as object), id: d.id, pending: d.metadata.hasPendingWrites }));
+        push();
+      }, () => { oldRules = true; part[c] = []; push(); });
     onSnapshot(doc(db, 'config', 'app'), s => {
-      if (s.exists()) { part.config = { ...defaultConfig, ...(plain(s.data()) as object) }; push(); }
+      if (s.exists()) { part.config = fullConfig(plain(s.data()) as object); push(); }
     }, fail);
   }
 

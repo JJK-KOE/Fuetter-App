@@ -2,7 +2,7 @@
 
 Web-App fürs Smartphone, mit der die Jäger im Revier ihre Futtertonnen gemeinsam verwalten.
 
-**Stand: Teil 2.** Anmeldung mit E-Mail und Passwort (Zugang nur mit Einladungscode), Tonnen anlegen und versetzen, Übersicht mit lernender Ampel, Befüllung, Übernahme und Vertretung. Dazu Handlungsbedarf und Push-Nachrichten. Es folgen Karte, Futterphasen, Lager und Auswertung.
+**Stand: Teil 3.** Anmeldung mit E-Mail und Passwort (Zugang nur mit Einladungscode), Tonnen anlegen und versetzen, Übersicht mit lernender Ampel, Befüllung, Übernahme und Vertretung. Dazu Handlungsbedarf und Push-Nachrichten. Karte mit Luftbild (Geobasis NRW) und Straßenkarte (basemap.de), Futterplan, Mischrechner und Futterlager. Es folgt die Auswertung.
 
 - **Website:** GitHub Pages, geht bei jeder Änderung auf `main` automatisch online
 - **Daten und Anmeldung:** Firebase-Projekt `futter-app-47c26` (Firestore in Frankfurt, Authentication mit E-Mail/Passwort)
@@ -19,8 +19,11 @@ Web-App fürs Smartphone, mit der die Jäger im Revier ihre Futtertonnen gemeins
 ## Push-Nachrichten
 
 Den Versand übernehmen Cloud Functions im Ordner `functions` (Tarif Blaze nötig):
-- **handlungsbedarf:** sofort an alle anderen, zwischen 21 und 7 Uhr erst am Morgen
-- **taeglichePruefung:** jeden Morgen um 7:30 Uhr, höchstens eine Nachricht zu fälligen Tonnen je Jäger
+- **handlungsbedarf:** sofort an alle anderen, während der Nachtruhe erst danach
+- **taeglichePruefung:** läuft alle 30 Minuten und prüft zur eingestellten Uhrzeit fällige Tonnen, Futterwechsel und Lagerbestand
+
+Uhrzeit und Nachtruhe stellt der Admin in der App ein.
+
 - **testnachricht:** beim Einschalten von Push in der App
 
 `functions/index.js` wird mit `npm run build:functions` aus `functions-src/` erzeugt. Änderungen daran gehen **nicht** automatisch online, sondern so:
@@ -45,6 +48,8 @@ Der Web-Push-Schlüssel steht in `src/firebase-config.ts`. Solange er leer ist, 
 | `src/firebase.ts` | Anmeldung, Datenbank, Nutzung ohne Netz |
 | `src/firebase-config.ts` | Kennung des Firebase-Projekts (öffentlich) |
 | `.github/workflows/pages.yml` | Prüfen, bauen, veröffentlichen |
+| `src/feed.ts`, `src/FeedPage.tsx` | Futterplan, Mischungen, Lager |
+| `src/map.tsx` | Karte |
 | `src/notify.ts` | Wer wann welche Push-Nachricht bekommt |
 | `src/demo.ts` | Beispieldaten der Vorschau |
 | `firestore.rules` | Wer darf was lesen und ändern |
