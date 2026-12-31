@@ -9,4 +9,4 @@ export const firebaseConfig = {
 };
 
 /** Öffentlicher Web-Push-Schlüssel: Firebase, Projekteinstellungen, Cloud Messaging, Web-Push-Zertifikate. Leer = Push noch nicht eingerichtet. */
-export const vapidKey: string = '';
+export const vapidKey: string = 'BNZdezbKNpEIzpSeMWJ3nw8_OGhm8JEG4J_V-ArJsBgB5HhSv2Cind2hg5xg9uIZEAnZo_zGx_ESzGvwcfMpxCw';
