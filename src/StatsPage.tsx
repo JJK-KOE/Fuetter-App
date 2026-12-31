@@ -1,16 +1,17 @@
 import { useMemo, useState } from 'react';
 import type { Ctx } from './App';
+import { stockDays } from './feed';
 import { saveExcel, workbook } from './excel';
 import { dayKey, num } from './logic';
 import { lastMonths, stats } from './stats';
-import { Head } from './ui';
+import { Head, Status } from './ui';
 
 const kg = (n: number) => `${num(n >= 100 ? Math.round(n) : Math.round(n * 10) / 10)} kg`, days = (n: number) => `${n} ${n === 1 ? 'Tag' : 'Tage'}`;
-type Bar = { key: string; name: string; value: number; text: string; note?: string };
+type Bar = { key: string; name: string; value: number; text: string; note?: string; low?: boolean };
 const Bars = ({ rows, label }: { rows: Bar[]; label: string }) => {
   const max = Math.max(...rows.map(r => r.value), 0);
   return <ul className="bars" aria-label={label}>{rows.map(r => <li key={r.key}><span>{r.name}</span><strong>{r.text}</strong>
-    <i aria-hidden="true"><b style={{ width: max ? `${r.value / max * 100}%` : 0 }} /></i>{r.note && <small>{r.note}</small>}</li>)}</ul>;
+    <i aria-hidden="true"><b style={{ width: max ? `${r.value / max * 100}%` : 0 }} /></i>{r.note && <small>{r.note}</small>}{r.low && <span className="wide"><Status light="red">Nachbestellen</Status></span>}</li>)}</ul>;
 };
 
 export function StatsPage({ data, now, demo, back, toast }: Ctx) {
@@ -18,12 +19,23 @@ export function StatsPage({ data, now, demo, back, toast }: Ctx) {
   const { p, s } = useMemo(() => { const p = lastMonths(n, now); return { p, s: stats(data, p, now) }; }, [data, n, dayKey(now)]);
   const pick = s.barrels.find(x => x.b.id === one), months = pick ? pick.months : s.months;
   const empty = s.barrels.filter(x => x.emptyDays || x.found).sort((a, b) => b.emptyDays - a.emptyDays || b.found - a.found);
+  const stock = useMemo(() => stockDays(data, now), [data, dayKey(now)]), comp = (id: string) => data.config.components.find(c => c.id === id)?.name ?? id;
+  const german = (d: Date) => d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const ending = stock.filter(x => x.kg !== null && x.days !== null).sort((a, b) => a.days! - b.days!), first = ending[0], lasting = stock.filter(x => x.kg !== null && x.days === null), open = stock.filter(x => x.kg === null && x.needed);
   const save = () => {
     if (demo) return toast('In der Vorschau gibt es keinen Download.');
     setBusy(true);
-    saveExcel(workbook(data, s, p), `Fuetter-App ${dayKey(p.from)} bis ${dayKey(now)}.xlsx`).catch(() => toast('Die Excel-Datei ließ sich nicht erstellen. Versuch es noch einmal.')).finally(() => setBusy(false));
+    saveExcel(workbook(data, s, p, now), `Futtertonnen ${dayKey(p.from)} bis ${dayKey(now)}.xlsx`).catch(() => toast('Die Excel-Datei ließ sich nicht erstellen. Versuch es noch einmal.')).finally(() => setBusy(false));
   };
   return (<><Head title="Auswertung" back={back} /><main>
+    <h2 className="top">So lange reicht das Lager</h2>
+    {first ? <><section className="lead"><strong>{first.days ? german(first.endsOn!) : 'Heute'}</strong><p>{first.days ? `geht ${comp(first.id)} als Erstes zu Ende.` : `${comp(first.id)} ist rechnerisch aufgebraucht.`}</p></section>
+      <Bars label="Tage, die der Vorrat reicht" rows={ending.map(x => ({ key: x.id, name: comp(x.id), value: x.days!, text: x.days ? german(x.endsOn!) : 'aufgebraucht', note: `${kg(x.kg!)}${x.days ? `, reicht noch etwa ${days(x.days)}` : ''}`, low: x.days! < data.config.stockLead }))} /></>
+      : <p>{lasting.length ? 'Der erfasste Vorrat geht im nächsten Jahr nicht zu Ende.' : 'Noch kein Bestand erfasst.'}</p>}
+    {first && !!lasting.length && <p>Reicht länger als ein Jahr oder wird nicht gebraucht: {lasting.map(x => comp(x.id)).join(', ')}.</p>}
+    {!!open.length && <p>Noch nicht erfasst: {open.map(x => comp(x.id)).join(', ')}. Trag den Bestand unter „Futter“ ein.</p>}
+    <p className="hint">Geschätzt aus dem Verbrauch aller Tonnen und dem Futterplan.{!data.config.baseFrom && ' Solange der Tag der Umstellung fehlt, rechnet die App weiter mit dem bisherigen Futter.'}</p>
+    <h2>Rückblick</h2>
     <div className="seg" role="group" aria-label="Zeitraum">{[[1, 'Dieser Monat'], [3, '3 Monate'], [12, '12 Monate']].map(([v, t]) => <button key={v} aria-pressed={n === v} onClick={() => setN(v as number)}>{t}</button>)}</div>
     {!s.fills ? <p className="empty">In diesem Zeitraum gibt es noch keine Befüllungen.</p> : <>
       <section className="lead"><strong>{days(s.emptyDays)}</strong><p>{s.emptyDays || s.found ? `standen Tonnen leer, geschätzt. ${s.found === 1 ? 'Einmal wurde' : `${s.found}-mal wurde`} eine Tonne leer angetroffen.` : 'leer: In diesem Zeitraum wurde keine Tonne leer gemeldet.'}</p></section>

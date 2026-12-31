@@ -161,14 +161,6 @@ function feedOn(d, c) {
   return c.phases.find((p) => p.from <= p.to ? md >= p.from && md <= p.to : md >= p.from || md <= p.to)?.feedId ?? c.baseFeedId;
 }
 var shift = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-function lastChange(now, c) {
-  const cur = feedOn(now, c);
-  for (let i = 1; i <= 400; i++) {
-    const f = feedOn(shift(now, -i), c);
-    if (f !== cur) return { date: shift(now, 1 - i), from: f };
-  }
-  return null;
-}
 function nextChange(now, c) {
   const cur = feedOn(now, c);
   for (let i = 1; i <= 400; i++) {
@@ -177,10 +169,6 @@ function nextChange(now, c) {
   }
   return null;
 }
-var oldFeedOn = (d, c) => {
-  const ch = lastChange(d, c);
-  return ch && daysBetween(ch.date, d) < c.transitionDays ? ch.from : null;
-};
 function stockLevel(id, stock, entries) {
   const l = stock.filter((s) => s.componentId === id && !s.voidedBy).sort((a, b) => +a.at - +b.at);
   if (!l.length) return null;
@@ -189,22 +177,31 @@ function stockLevel(id, stock, entries) {
   const used = entries.filter((e) => !e.voidedBy && e.kind === "fill" && e.at > since).reduce((n, e) => n + (e.parts?.[id] ?? 0), 0);
   return { kg: Math.max(0, (count?.kg ?? 0) + inKg - used), since };
 }
-var HORIZON = 120;
+var HORIZON = 365;
 function stockDays(data, now) {
   const c = data.config, liters = data.barrels.filter((b) => b.active).reduce((n, b) => n + forecast(b, data.entries, c, now).rate * b.liters / 100, 0);
   const ids = c.components.map((x) => x.id).filter((id) => c.feeds.some((f) => id in flat(f.id, c)));
   const level = Object.fromEntries(ids.map((id) => [id, stockLevel(id, data.stock, data.entries)]));
-  const used = {}, out = {}, soon = /* @__PURE__ */ new Set();
+  const back = Math.ceil(c.transitionDays), plan = Array.from({ length: HORIZON + back }, (_, i) => feedOn(shift(now, i - back), c)), p = 100 - c.transitionPct;
+  const cache = /* @__PURE__ */ new Map(), used = {}, out = {}, soon = /* @__PURE__ */ new Set();
   for (let i = 0; i < HORIZON; i++) {
-    const d = shift(now, i), f = feedOn(d, c), old = oldFeedOn(d, c), p = 100 - c.transitionPct;
-    for (const [k, v] of Object.entries(partsFor(liters * density(f, old, p, c) * 1e3, f, old, p, c))) {
+    const f = plan[i + back];
+    let old = null;
+    for (let k = 1; k <= back; k++) if (plan[i + back - k] !== f) {
+      old = plan[i + back - k];
+      break;
+    }
+    const mix = f + "|" + old;
+    if (!cache.has(mix)) cache.set(mix, partsFor(liters * density(f, old, p, c) * 1e3, f, old, p, c));
+    for (const [k, v] of Object.entries(cache.get(mix))) {
+      if (!v) continue;
       used[k] = (used[k] ?? 0) + v / 1e3;
       if (i < c.stockLead) soon.add(k);
       const have = level[k];
       if (have && used[k] > have.kg && !(k in out)) out[k] = i;
     }
   }
-  return ids.map((id) => ({ id, kg: level[id]?.kg ?? null, since: level[id]?.since ?? null, days: out[id] ?? null, soon: soon.has(id) }));
+  return ids.map((id) => ({ id, kg: level[id]?.kg ?? null, since: level[id]?.since ?? null, days: out[id] ?? null, endsOn: id in out ? shift(now, out[id]) : null, soon: soon.has(id), needed: id in used }));
 }
 
 // src/notify.ts
@@ -333,7 +330,7 @@ var testnachricht = (0, import_firestore2.onDocumentWritten)("pushTokens/{token}
   if (!a?.testAt || b?.testAt && b.testAt.toMillis() === a.testAt.toMillis()) return;
   await (0, import_messaging.getMessaging)().send({
     token: event.params.token,
-    data: { title: "Push funktioniert", body: "Ab jetzt meldet sich die F\xFCtter-App bei dir.", barrelId: "" },
+    data: { title: "Push funktioniert", body: "Ab jetzt meldet sich die App \u201EFuttertonnen\u201C bei dir.", barrelId: "" },
     webpush: { headers: { Urgency: "high", TTL: "600" } }
   });
 });

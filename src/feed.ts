@@ -65,21 +65,28 @@ export function stockLevel(id: string, stock: StockItem[], entries: Entry[]): { 
   const used = entries.filter(e => !e.voidedBy && e.kind === 'fill' && e.at > since).reduce((n, e) => n + (e.parts?.[id] ?? 0), 0);
   return { kg: Math.max(0, (count?.kg ?? 0) + inKg - used), since };
 }
-const HORIZON = 120;
-/** Tage, die der Bestand voraussichtlich reicht, kommende Futterphasen eingerechnet. null = länger als 120 Tage */
-export function stockDays(data: Data, now: Date): { id: string; kg: number | null; since: Date | null; days: number | null; soon: boolean }[] {
+const HORIZON = 365;
+export type StockForecast = { id: string; kg: number | null; since: Date | null; days: number | null; endsOn: Date | null; soon: boolean; needed: boolean };
+/** Wie lange der Bestand voraussichtlich reicht, kommende Futterphasen eingerechnet. days = null: länger als ein Jahr, nicht gebraucht oder nicht erfasst */
+export function stockDays(data: Data, now: Date): StockForecast[] {
   const c = data.config, liters = data.barrels.filter(b => b.active).reduce((n, b) => n + forecast(b, data.entries, c, now).rate * b.liters / 100, 0);
   const ids = c.components.map(x => x.id).filter(id => c.feeds.some(f => id in flat(f.id, c)));
   const level = Object.fromEntries(ids.map(id => [id, stockLevel(id, data.stock, data.entries)]));
-  const used: Parts = {}, out: Record<string, number> = {}, soon = new Set<string>();
+  const back = Math.ceil(c.transitionDays), plan = Array.from({ length: HORIZON + back }, (_, i) => feedOn(shift(now, i - back), c)), p = 100 - c.transitionPct;
+  const cache = new Map<string, Parts>(), used: Parts = {}, out: Record<string, number> = {}, soon = new Set<string>();
   for (let i = 0; i < HORIZON; i++) {
-    const d = shift(now, i), f = feedOn(d, c), old = oldFeedOn(d, c), p = 100 - c.transitionPct;
-    for (const [k, v] of Object.entries(partsFor(liters * density(f, old, p, c) * 1000, f, old, p, c))) {
+    const f = plan[i + back];
+    let old: string | null = null;
+    for (let k = 1; k <= back; k++) if (plan[i + back - k] !== f) { old = plan[i + back - k]; break; }
+    const mix = f + '|' + old;
+    if (!cache.has(mix)) cache.set(mix, partsFor(liters * density(f, old, p, c) * 1000, f, old, p, c));
+    for (const [k, v] of Object.entries(cache.get(mix)!)) {
+      if (!v) continue;
       used[k] = (used[k] ?? 0) + v / 1000;
       if (i < c.stockLead) soon.add(k);
       const have = level[k];
       if (have && used[k] > have.kg && !(k in out)) out[k] = i;
     }
   }
-  return ids.map(id => ({ id, kg: level[id]?.kg ?? null, since: level[id]?.since ?? null, days: out[id] ?? null, soon: soon.has(id) }));
+  return ids.map(id => ({ id, kg: level[id]?.kg ?? null, since: level[id]?.since ?? null, days: out[id] ?? null, endsOn: id in out ? shift(now, out[id]) : null, soon: soon.has(id), needed: id in used }));
 }

@@ -63,7 +63,7 @@ export const testnachricht = onDocumentWritten('pushTokens/{token}', async event
   if (!a?.testAt || (b?.testAt && b.testAt.toMillis() === a.testAt.toMillis())) return;
   await getMessaging().send({
     token: event.params.token,
-    data: { title: 'Push funktioniert', body: 'Ab jetzt meldet sich die Fütter-App bei dir.', barrelId: '' },
+    data: { title: 'Push funktioniert', body: 'Ab jetzt meldet sich die App „Futtertonnen“ bei dir.', barrelId: '' },
     webpush: { headers: { Urgency: 'high', TTL: '600' } },
   });
 });

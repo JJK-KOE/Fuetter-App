@@ -48,6 +48,13 @@ describe('Futterlager', () => {
     expect(r.messages.map(m => m.memberId)).toEqual(['o']); expect(r.messages[0].body).toBe('Weizen: reicht noch etwa 10 Tage');
     expect(planNotices(data(3), r.state, now).messages).toEqual([]);
   });
+  it('nennt das Ende des Vorrats über Futterwechsel hinweg', () => {
+    const now = D('2027-03-03'), at = (kg: number, id: string) => { const d = data(0); d.stock = [st('2027-03-02', 'count', kg, id)]; return stockDays(d, now).find(s => s.id === id)!; };
+    expect(at(6, 'k-weizen').endsOn!.toDateString()).toBe(new Date(2027, 2, 23).toDateString());
+    // Putenstarter: ab 15.05. 14 Tage je 0,0375 kg, danach 0,075 kg am Tag; 1 kg reicht 14 + 6 Tage
+    expect(at(1, 'k-puten').endsOn!.toDateString()).toBe(new Date(2027, 5, 4).toDateString());
+    expect(at(500, 'k-weizen')).toMatchObject({ days: null, needed: true }); expect(at(5, 'k-mais')).toMatchObject({ days: null, needed: false });
+  });
   it('kündigt den Futterwechsel 7 Tage vorher einmal an alle an', () => {
     const d = data(500), s = { day: '', change: '', low: [] };
     expect(nextChange(D('2027-05-07'), c)).toMatchObject({ to: 'kueken' });

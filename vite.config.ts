@@ -21,7 +21,7 @@ export default defineConfig(({ mode }) => ({
             globPatterns: ['**/*.{js,css,html,png,woff2}'],
           },
           manifest: {
-            name: 'Fütter-App', short_name: 'Fütter-App', lang: 'de',
+            name: 'Futtertonnen', short_name: 'Futtertonnen', lang: 'de',
             description: 'Futtertonnen im Revier gemeinsam verwalten',
             start_url: './', scope: './', display: 'standalone', orientation: 'portrait',
             background_color: '#ffffff', theme_color: '#123f7a',

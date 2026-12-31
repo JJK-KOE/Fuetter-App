@@ -14,7 +14,7 @@ export function demoBackend(): Backend {
     feedId: 'mais', parts: { 'k-mais': Math.round((after - before) * barrels[i - 1].liters * .075) / 10 }, kg: Math.round((after - before) * barrels[i - 1].liters * .075) / 10, note, voidedBy: null });
   const data: Data = {
     config: structuredClone(defaultConfig), members, barrels, moves: [],
-    stock: ([['k-mais', 160], ['k-weizen', 400], ['k-soja', 75], ['k-muschel', 25]] as const).map(([componentId, kg], i) => ({ id: 's' + i, componentId, memberId: 'm0', at: ago(20), kind: 'count' as const, kg, voidedBy: null })),
+    stock: ([['k-mais', 290], ['k-weizen', 400], ['k-soja', 40], ['k-muschel', 25]] as const).map(([componentId, kg], i) => ({ id: 's' + i, componentId, memberId: 'm0', at: ago(20), kind: 'count' as const, kg, voidedBy: null })),
     issues: [{ id: 'i1', barrelId: 'b3', memberId: 'm0', at: ago(1), text: 'Deckel klemmt, geht nur mit Werkzeug auf', takenBy: null, doneBy: null, doneAt: null }],
     claims: [{ id: 'b2', memberId: 'm2', until: new Date(new Date().setHours(23, 59, 59, 0) + 86_400_000), createdAt: ago(.1), replacesEntry: null }],
     entries: [fill(1, 24, 10, 75, 0), fill(1, 16, 20, 75, 0), fill(1, 8.5, 15, 75, 3), fill(2, 22, 5, 40, 1), fill(2, 13, 10, 40, 1), fill(2, 5, 10, 40, 1),

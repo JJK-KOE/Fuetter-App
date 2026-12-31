@@ -43,6 +43,7 @@ aside{background:var(--soft);margin:-18px -18px 18px;padding:16px 18px 8px}aside
 .part{display:grid;grid-template-columns:minmax(0,1fr) 92px 44px;gap:8px;align-items:end}.part label{margin:6px 0}.part .plain{margin-bottom:9px;text-align:center;text-decoration:none;font-size:22px}
 .group{border:2px solid var(--line);border-radius:12px;padding:4px 14px 14px;margin:16px 0}.md{display:grid;grid-template-columns:84px minmax(0,1fr);gap:8px}
 .bars li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:9px 0;align-items:baseline}.bars span{overflow-wrap:anywhere}.bars strong{white-space:nowrap;font-variant-numeric:tabular-nums}.bars i,.bars small{grid-column:1/-1}.bars i{height:12px}.bars b{display:block;height:100%;background:light-dark(#2467b8,#4a8ee0);border-radius:0 4px 4px 0}
+h2.top{margin-top:4px}.bars .wide{grid-column:1/-1}
 .lead{padding:16px 0 2px}.lead strong{font-size:52px;line-height:1.05}.lead p{font-size:19px;margin:4px 0 0}
 .danger{display:block;color:light-dark(#b81414,#ff9d9d)}.dangerous{background:#b81414;border-color:#b81414;color:#fff}
 .empty{padding:28px 0;font-size:19px}

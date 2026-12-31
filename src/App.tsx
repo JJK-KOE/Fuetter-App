@@ -32,7 +32,7 @@ export function App({ backend, demo }: { backend: Backend; demo: boolean }) {
 
 type Mode = 'setup' | 'login' | 'register' | 'code' | 'reset';
 const WELCOME: Record<Mode, [title: string, text: string, button: string]> = {
-  setup: ['Fütter-App einrichten', 'Du bist der Erste und wirst Admin. Danach kannst du die anderen Jäger einladen.', 'Einrichten'],
+  setup: ['Futtertonnen einrichten', 'Du bist der Erste und wirst Admin. Danach kannst du die anderen Jäger einladen.', 'Einrichten'],
   login: ['Anmelden', '', 'Anmelden'],
   register: ['Willkommen im Revier', 'Gib deinen Einladungscode ein und lege dein Passwort fest. Den Code brauchst du nur dieses eine Mal.', 'Konto anlegen'],
   code: ['Einladungscode fehlt noch', 'Dein Konto ist angelegt, aber noch keinem Jäger zugeordnet. Gib dafür deinen Einladungscode ein.', 'Code einlösen'],
@@ -46,7 +46,7 @@ function Welcome({ backend, phase }: { backend: Backend; phase: 'setup' | 'login
   // Auf dem iPhone teilen sich Safari und die installierte App keine Anmeldung
   if (ios && !installed && !skip) return (
     <main className="gate"><Drum level={75} target={75} size={90} /><h1>Zuerst zum Startbildschirm</h1>
-      <p>Tippe in Safari auf „Teilen“ und dann auf „Zum Home-Bildschirm“. Öffne danach die neue Fütter-App und melde dich dort an.</p>
+      <p>Tippe in Safari auf „Teilen“ und dann auf „Zum Home-Bildschirm“. Öffne danach die neue App „Futtertonnen“ und melde dich dort an.</p>
       <button className="plain" onClick={() => setSkip(true)}>Trotzdem im Browser anmelden</button></main>);
   const [title, text, button] = WELCOME[mode], fresh = mode === 'setup' || mode === 'register';
   const swap = (m: Mode) => { setMode(m); setErr(''); setInfo(''); };
@@ -402,7 +402,7 @@ function Hunters({ data, me, back, save, toast }: Ctx) {
   };
   const add = () => { const id = newId(); invite(id, name.trim(), [{ type: 'set', col: 'members', id, data: { name: name.trim(), role: 'jaeger', active: true, absence: null } }]); setName(''); };
   const nice = inv ? inv.code.slice(0, 5) + '-' + inv.code.slice(5) : '';
-  const text = inv ? `Hallo ${inv.name}, hier ist dein Zugang zur Fütter-App:\n\n1. Öffne ${import.meta.env.MODE === 'demo' ? 'https://eure-app.web.app' : location.origin + location.pathname}\n2. Füge die Seite zum Startbildschirm hinzu und öffne sie von dort.\n3. Tippe auf „Ich habe einen Einladungscode“ und gib diesen Code ein: ${nice}\n4. Lege dein Passwort fest. Danach meldest du dich mit E-Mail und Passwort an.\n\nDer Code gilt 14 Tage und nur einmal.` : '';
+  const text = inv ? `Hallo ${inv.name}, hier ist dein Zugang zur App „Futtertonnen“:\n\n1. Öffne ${import.meta.env.MODE === 'demo' ? 'https://eure-app.web.app' : location.origin + location.pathname}\n2. Füge die Seite zum Startbildschirm hinzu und öffne sie von dort.\n3. Tippe auf „Ich habe einen Einladungscode“ und gib diesen Code ein: ${nice}\n4. Lege dein Passwort fest. Danach meldest du dich mit E-Mail und Passwort an.\n\nDer Code gilt 14 Tage und nur einmal.` : '';
   const toggle = (m: Member) => {
     const n = data.barrels.filter(b => b.active && b.ownerId === m.id).length;
     if (m.active && n) return toast(`${m.name} ist noch Stammjäger von ${n} ${n === 1 ? 'Tonne' : 'Tonnen'}. Gib sie zuerst an jemand anderen ab.`);

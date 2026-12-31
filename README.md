@@ -1,4 +1,4 @@
-# Fütter-App
+# Futtertonnen
 
 Web-App fürs Smartphone, mit der die Jäger im Revier ihre Futtertonnen gemeinsam verwalten.
 

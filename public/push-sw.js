@@ -2,7 +2,7 @@
 self.addEventListener('push', event => {
   let d = {};
   try { d = event.data.json().data || {}; } catch { /* leere Nachricht */ }
-  event.waitUntil(self.registration.showNotification(d.title || 'Fütter-App', {
+  event.waitUntil(self.registration.showNotification(d.title || 'Futtertonnen', {
     body: d.body || 'Es gibt Neuigkeiten bei den Tonnen.', icon: 'icon-192.png', badge: 'icon-192.png', data: { barrelId: d.barrelId || '' },
   }));
 });

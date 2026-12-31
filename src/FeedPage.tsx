@@ -30,8 +30,8 @@ export function FeedPage({ data, me, admin, now, rows, go, save }: Ctx) {
     <h2>Futterlager</h2>
     <ul className="log">{stock.map(s => <li key={s.id}><div><strong>{comp(s.id)}{s.kg !== null && `: ${r1(s.kg)} kg`}</strong>
       {s.kg === null ? <small>{s.soon ? 'Wird gerade gebraucht, aber noch nicht erfasst' : 'Noch nicht erfasst'}</small>
-        : s.days !== null && s.days < c.stockLead ? <Status light="red">{s.days ? `Reicht noch etwa ${s.days} ${s.days === 1 ? 'Tag' : 'Tage'}` : 'Aufgebraucht'}</Status>
-        : <small>{s.days !== null ? `Reicht noch etwa ${s.days} Tage` : 'Reicht länger als 4 Monate oder wird nicht gebraucht'}</small>}
+        : s.days !== null && s.days < c.stockLead ? <Status light="red">{s.days ? `Leer etwa am ${date(s.endsOn!)}` : 'Aufgebraucht'}</Status>
+        : <small>{s.days !== null ? `Leer etwa am ${date(s.endsOn!)}, in ${s.days} Tagen` : s.needed ? 'Reicht länger als ein Jahr' : 'Wird im nächsten Jahr nicht gebraucht'}</small>}
       {s.since && daysBetween(s.since, now) > 380 && <small>Bitte neu zählen, die letzte Zählung ist über ein Jahr her.</small>}</div>
       <button className="plain" onClick={() => open(s.id)}>Eintragen</button></li>)}</ul>
     <p className="hint">Beim Befüllen wird der Bestand automatisch abgezogen.</p>

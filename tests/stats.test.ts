@@ -33,7 +33,7 @@ it('summiert nach Monat, Tonne und Jäger und lässt Storniertes und Gelöschtes
   const s = stats(d, lastMonths(2, D(3, 25)), D(3, 25));
   expect(s.months).toEqual([5, 4]); expect(s.kg).toBe(9); expect(s.barrels[0]).toMatchObject({ fills: 2, kg: 9, months: [5, 4] });
   expect(s.hunters).toEqual([{ id: 'o', name: 'Otto', fills: 1, kg: 4, levels: 0 }, { id: 'x', name: 'Xaver', fills: 1, kg: 5, levels: 1 }]);
-  const w = workbook(d, s, lastMonths(2, D(3, 25)));
-  expect(w.map(x => x.sheet)).toEqual(['Tonnen', 'Jäger', 'Einträge', 'Lager', 'Handlungsbedarf']);
+  const w = workbook(d, s, lastMonths(2, D(3, 25)), D(3, 25));
+  expect(w.map(x => x.sheet)).toEqual(['Tonnen', 'Jäger', 'Einträge', 'Lager', 'Vorrat', 'Handlungsbedarf']);
   expect(w[2].data).toHaveLength(4); w.forEach(x => x.data.forEach(r => expect(r).toHaveLength(x.columns.length)));
 });

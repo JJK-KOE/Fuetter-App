@@ -1,4 +1,4 @@
-import { feedName } from './feed';
+import { feedName, stockDays } from './feed';
 import type { Period, Stats } from './stats';
 import type { Data } from './types';
 
@@ -16,7 +16,7 @@ const table = (sheet: string, head: [string, number][], rows: Val[][]): SheetDef
   data: [head.map(h => ({ value: h[0], type: String, fontWeight: 'bold' as const })), ...rows.map(r => r.map(cell))],
 });
 
-export function workbook(data: Data, s: Stats, p: Period): SheetDef[] {
+export function workbook(data: Data, s: Stats, p: Period, now: Date): SheetDef[] {
   const c = data.config, inside = (d: Date | null) => !!d && d >= p.from && d <= p.to;
   const who = (id: string | null) => (id ? data.members.find(m => m.id === id)?.name ?? 'Unbekannt' : ''), tonne = (id: string) => data.barrels.find(b => b.id === id)?.name;
   const entries = data.entries.filter(e => !e.voidedBy && inside(e.at) && tonne(e.barrelId)).sort((a, b) => +a.at - +b.at);
@@ -30,6 +30,8 @@ export function workbook(data: Data, s: Stats, p: Period): SheetDef[] {
       entries.map(e => [e.at, tonne(e.barrelId), e.kind === 'fill' ? 'Befüllung' : 'Füllstand', who(e.memberId), e.before, e.after, e.feedId && feedName(e.feedId, c), e.oldFeedId && feedName(e.oldFeedId, c), e.kg, ...comps.map(x => e.parts?.[x.id]), e.note])),
     table('Lager', [['Zeitpunkt', 18], ['Futtermittel', 20], ['Art', 12], ['Menge kg', 11], ['Jäger', 16]],
       data.stock.filter(x => !x.voidedBy && inside(x.at)).sort((a, b) => +a.at - +b.at).map(x => [x.at, comp(x.componentId), x.kind === 'in' ? 'Lieferung' : 'Zählung', x.kg, who(x.memberId)])),
+    table('Vorrat', [['Futtermittel', 20], ['Bestand kg', 12], ['Leer etwa am', 18], ['Reicht noch Tage', 18], ['Hinweis', 40]],
+      stockDays(data, now).map(x => [comp(x.id), x.kg, x.endsOn, x.days, x.kg === null ? 'Bestand nicht erfasst' : x.days !== null ? '' : x.needed ? 'Reicht länger als ein Jahr' : 'Wird im nächsten Jahr nicht gebraucht'])),
     table('Handlungsbedarf', [['Gemeldet am', 18], ['Tonne', 24], ['Was', 40], ['Gemeldet von', 16], ['Übernommen von', 18], ['Erledigt von', 16], ['Erledigt am', 18]],
       data.issues.filter(i => tonne(i.barrelId) && (inside(i.at) || !i.doneBy)).sort((a, b) => +a.at - +b.at).map(i => [i.at, tonne(i.barrelId), i.text, who(i.memberId), who(i.takenBy), who(i.doneBy), i.doneAt])),
   ];
