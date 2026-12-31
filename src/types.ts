@@ -10,7 +10,7 @@ export type Entry = {
 export type Claim = { id: string; memberId: string; until: Date; createdAt: Date; replacesEntry: string | null };
 export type Move = { id: string; barrelId: string; memberId: string; at: Date; from: Loc | null; to: Loc };
 export type Feed = { id: string; name: string; kgPerLiter: number };
-export type Config = { regularDays: number; winterDays: number; winterFrom: number; winterTo: number; yellowDays: number; feeds: Feed[] };
+export type Config = { /** Angenommener Verbrauch je Tonne, bis genug Messungen da sind */ litersPerDay: number; winterFrom: number; winterTo: number; yellowDays: number; feeds: Feed[] };
 
 export type Data = { members: Member[]; barrels: Barrel[]; entries: Entry[]; claims: Claim[]; moves: Move[]; config: Config };
 export type State =
@@ -37,7 +37,7 @@ export interface Backend {
 }
 export const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 20);
 export const defaultConfig: Config = {
-  regularDays: 14, winterDays: 7, winterFrom: 11, winterTo: 2, yellowDays: 5,
+  litersPerDay: 0.5, winterFrom: 11, winterTo: 2, yellowDays: 5,
   feeds: [
     { id: 'mais', name: 'Mais', kgPerLiter: 0.75 },
     { id: 'weizen', name: 'Weizenmischung', kgPerLiter: 0.75 },

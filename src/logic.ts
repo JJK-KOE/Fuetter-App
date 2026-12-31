@@ -57,14 +57,14 @@ export function forecast(b: Barrel, entries: Entry[], c: Config, now: Date): For
   if (!last) return { light: 'red', text: 'Füllstand fehlt', dueIn: null, emptyAt: null, levelNow: null, learned: 0 };
 
   const winter = isWinter(now, c), due = b.targetPct / 4;
-  const startRate = (b.targetPct - due) / (winter ? c.winterDays : c.regularDays);
+  const startRate = c.litersPerDay / b.liters * 100;
   let rate = startRate;
   if (m.length) {
     const med = median(m.map(x => x.rate));
     // Wenig Daten oder andere Jahreszeit: vorsichtig den höheren Verbrauch annehmen
     rate = m.length < 2 || !m.some(x => isWinter(x.at, c) === winter) ? Math.max(med, startRate) : med;
   }
-  rate = Math.max(rate, b.targetPct / 90);
+  rate = Math.max(rate, b.targetPct / 365);
 
   const level = levelAfter(last), t = last.at.getTime();
   const at = (goal: number) => new Date(t + (Math.max(0, level - goal) / rate) * DAY);

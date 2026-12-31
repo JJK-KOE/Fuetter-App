@@ -9,17 +9,17 @@ const e = (at: Date, before: number, after: number | null, x: Partial<Entry> = {
 const m = (id: string, x: Partial<Member> = {}): Member => ({ id, name: id, role: 'jaeger', active: true, absence: null, ...x });
 
 describe('Ampel', () => {
-  it('nutzt 14 Tage in der Regelzeit und 7 im Winter', () => {
-    expect(forecast(b(), [e(day(0), 0, 80)], c, day(0)).dueIn).toBe(14);
-    expect(forecast(b(), [e(day(0, 11), 0, 80)], c, day(0, 11)).dueIn).toBe(7);
+  it('nimmt ohne Messungen 1 Liter in 2 Tagen an, auch im Winter', () => {
+    // 30 l, Ziel 80 %: 24 l drin, fällig bei 6 l, also 18 l / 0,5 = 36 Tage
+    expect(forecast(b(), [e(day(0), 0, 80)], c, day(0)).dueIn).toBe(36);
+    expect(forecast(b(), [e(day(0, 11), 0, 80)], c, day(0, 11)).dueIn).toBe(36);
+    // 120 l, Ziel 40 %: 48 l drin, fällig bei 12 l, also 36 l / 0,5 = 72 Tage
+    expect(forecast(b(120, 40), [e(day(0), 0, 40)], c, day(0)).dueIn).toBe(72);
   });
   it('wechselt von grün über gelb zu rot', () => {
     const l = [e(day(0), 0, 80)];
-    expect([8, 9, 13, 14, 16].map(d => forecast(b(), l, c, day(d)).light)).toEqual(['green', 'yellow', 'yellow', 'red', 'red']);
-    expect(forecast(b(), l, c, day(16)).text).toBe('Seit 2 Tagen überfällig');
-  });
-  it('richtet sich nach dem Ziel, nicht nach der vollen Tonne', () => {
-    expect(forecast(b(120, 40), [e(day(0), 0, 40)], c, day(0)).dueIn).toBe(14);
+    expect([30, 31, 35, 36, 38].map(d => forecast(b(), l, c, day(d)).light)).toEqual(['green', 'yellow', 'yellow', 'red', 'red']);
+    expect(forecast(b(), l, c, day(38)).text).toBe('Seit 2 Tagen überfällig');
   });
   it('lernt aus dem Median der letzten drei Messungen', () => {
     // 60, 60 und 40 Prozentpunkte in je 20 Tagen: Median 3 pro Tag, fällig nach 60/3 = 20 Tagen

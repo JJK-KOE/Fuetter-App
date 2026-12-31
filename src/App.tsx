@@ -335,21 +335,22 @@ function Hunters({ data, me, back, save, toast }: Ctx) {
 
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 function Settings({ data, back, save }: Ctx) {
-  const c = data.config, [v, setV] = useState({ r: num(c.regularDays), w: num(c.winterDays), y: num(c.yellowDays), f: c.winterFrom, t: c.winterTo });
+  const c = data.config, [v, setV] = useState({ l: num(1 / c.litersPerDay), y: num(c.yellowDays), f: c.winterFrom, t: c.winterTo });
   const [feeds, setFeeds] = useState(c.feeds.map(f => ({ ...f, kg: num(f.kgPerLiter) })));
   const day = (s: string, min: number) => { const n = parseNum(s); return n !== null && n >= min && n <= 90 ? n : null; };
-  const r = day(v.r, 1), w = day(v.w, 1), y = day(v.y, 0), kgs = feeds.map(f => parseNum(f.kg)), ok = r && w && y !== null && feeds.every((f, i) => f.name.trim() && kgs[i] && kgs[i]! > 0 && kgs[i]! <= 3);
+  const l = day(v.l, 0.05), y = day(v.y, 0), kgs = feeds.map(f => parseNum(f.kg)), ok = l && y !== null && feeds.every((f, i) => f.name.trim() && kgs[i] && kgs[i]! > 0 && kgs[i]! <= 3);
   const month = (k: 'f' | 't', label: string) => <label>{label}<select value={v[k]} onChange={e => setV({ ...v, [k]: +e.target.value })}>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select></label>;
   return (<><Head title="Futterarten und Zeiten" back={back} /><main>
     <h2>Futterarten</h2><p>Wiegt einen Liter ab und tragt das Gewicht ein. 0,75 kg ist nur eine Schätzung.</p>
     {feeds.map((f, i) => <div className="feed" key={f.id}><label>Futter<input value={f.name} maxLength={60} onChange={e => setFeeds(feeds.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} /></label>
       <label>kg je Liter<input inputMode="decimal" value={f.kg} onChange={e => setFeeds(feeds.map((x, j) => j === i ? { ...x, kg: e.target.value } : x))} /></label></div>)}
     <button className="second" onClick={() => setFeeds([...feeds, { id: newId(), name: '', kgPerLiter: .75, kg: '0,75' }])}>Futterart hinzufügen</button>
-    <h2>So lange reicht eine Füllung</h2><p>Diese Werte gelten nur, bis die App genug Messungen hat.</p>
-    <div className="pair"><label>Regelzeit, Tage<input inputMode="numeric" value={v.r} onChange={e => setV({ ...v, r: e.target.value })} /></label><label>Winter, Tage<input inputMode="numeric" value={v.w} onChange={e => setV({ ...v, w: e.target.value })} /></label></div>
+    <h2>Futterverbrauch</h2><p>Diese Annahme gilt für jede Tonne, bis die App dort genug Messungen hat.</p>
+    <label>1 Liter reicht für so viele Tage<input inputMode="decimal" value={v.l} onChange={e => setV({ ...v, l: e.target.value })} /></label>
+    <p>Beginnt oder endet der Winter, schätzt die App vorsichtiger, bis neue Messungen da sind.</p>
     <div className="pair">{month('f', 'Winter ab')}{month('t', 'Winter bis Ende')}</div>
     <label>Gelb ab so vielen Tagen vorher<input inputMode="numeric" value={v.y} onChange={e => setV({ ...v, y: e.target.value })} /></label>
-    <button className="main" disabled={!ok} onClick={() => { const cfg: Config = { regularDays: r!, winterDays: w!, yellowDays: y!, winterFrom: v.f, winterTo: v.t, feeds: feeds.map((f, i) => ({ id: f.id, name: f.name.trim(), kgPerLiter: kgs[i]! })) };
+    <button className="main" disabled={!ok} onClick={() => { const cfg: Config = { litersPerDay: 1 / l!, yellowDays: y!, winterFrom: v.f, winterTo: v.t, feeds: feeds.map((f, i) => ({ id: f.id, name: f.name.trim(), kgPerLiter: kgs[i]! })) };
       save([{ type: 'update', col: 'config', id: 'app', data: cfg }], 'Einstellungen gespeichert.'); back(); }}>Einstellungen speichern</button>
   </main></>);
 }

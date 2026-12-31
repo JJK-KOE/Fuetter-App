@@ -16,7 +16,7 @@ export function demoBackend(): Backend {
     config: structuredClone(defaultConfig), members, barrels, moves: [],
     claims: [{ id: 'b2', memberId: 'm2', until: new Date(new Date().setHours(23, 59, 59, 0) + 86_400_000), createdAt: ago(.1), replacesEntry: null }],
     entries: [fill(1, 24, 10, 75, 0), fill(1, 16, 20, 75, 0), fill(1, 8.5, 15, 75, 3), fill(2, 22, 5, 40, 1), fill(2, 13, 10, 40, 1), fill(2, 5, 10, 40, 1),
-      fill(3, 21, 10, 60, 2), fill(3, 11, 15, 60, 2), fill(3, 1, 15, 60, 0, 'Deckel klemmt etwas'), fill(4, 12, 0, 75, 3), fill(5, 18, 5, 35, 4), fill(5, 3, 10, 35, 4), fill(6, 4, 20, 60, 0)],
+      fill(3, 21, 10, 60, 2), fill(3, 11, 15, 60, 2), fill(3, 1, 15, 60, 0, 'Deckel klemmt etwas'), fill(4, 38, 0, 75, 3), fill(5, 18, 5, 35, 4), fill(5, 3, 10, 35, 4), fill(6, 4, 20, 60, 0)],
   };
   let emit = () => {};
   return {
