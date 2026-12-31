@@ -1,0 +1,355 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { activeClaim, dayKey, duty, endOfDay, entriesOf, fillSince, forecast, kgFor, num, parseNum, type Duty, type Forecast } from './logic';
+import { newId, type Backend, type Barrel, type Config, type Data, type Entry, type Loc, type Member, type Op, type State } from './types';
+import { Drum, Sheet, Slider, Status } from './ui';
+
+type Page = { p: 'list' } | { p: 'more' } | { p: 'barrel' | 'fill' | 'level' | 'edit'; id: string } | { p: 'new' } | { p: 'hunters' } | { p: 'settings' };
+type Row = { b: Barrel; f: Forecast; d: Duty };
+type Ctx = { data: Data; me: Member; admin: boolean; now: Date; rows: Row[]; go: (p: Page) => void; back: () => void; save: (ops: Op[], msg: string) => void; toast: (s: string) => void; logout: () => void };
+
+const short = (d: Date) => d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+const long = (d: Date) => d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ', ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+
+export function App({ backend, demo }: { backend: Backend; demo: boolean }) {
+  const [s, setS] = useState<State>({ phase: 'loading' });
+  useEffect(() => { backend.start(setS); }, [backend]);
+  if (s.phase === 'ready') return <Main backend={backend} demo={demo} data={s.data} meId={s.meId} />;
+  if (s.phase === 'setup' || s.phase === 'login' || s.phase === 'code') return <Welcome key={s.phase} backend={backend} phase={s.phase} />;
+  const text = {
+    loading: ['Einen Moment', 'Die Tonnen werden geladen.'],
+    offline: ['Kein Netz', 'Für den ersten Start auf diesem Handy brauchst du einmal Empfang. Danach läuft die App auch ohne Netz.'],
+    blocked: ['Kein Zugang', 'Dein Zugang ist gesperrt. Wende dich an den Admin.'],
+    error: ['Das hat nicht geklappt', s.phase === 'error' ? s.message : ''],
+  }[s.phase];
+  return <main className="gate"><Drum level={40} target={75} size={90} /><h1>{text[0]}</h1><p>{text[1]}</p>
+    {s.phase !== 'loading' && <button className="main" onClick={() => location.reload()}>Neu laden</button>}</main>;
+}
+
+type Mode = 'setup' | 'login' | 'register' | 'code' | 'reset';
+const WELCOME: Record<Mode, [title: string, text: string, button: string]> = {
+  setup: ['Fütter-App einrichten', 'Du bist der Erste und wirst Admin. Danach kannst du die anderen Jäger einladen.', 'Einrichten'],
+  login: ['Anmelden', '', 'Anmelden'],
+  register: ['Willkommen im Revier', 'Gib deinen Einladungscode ein und lege dein Passwort fest. Den Code brauchst du nur dieses eine Mal.', 'Konto anlegen'],
+  code: ['Einladungscode fehlt noch', 'Dein Konto ist angelegt, aber noch keinem Jäger zugeordnet. Gib dafür deinen Einladungscode ein.', 'Code einlösen'],
+  reset: ['Passwort vergessen', 'Du bekommst eine E-Mail mit einem Link, über den du ein neues Passwort festlegst.', 'E-Mail anfordern'],
+};
+function Welcome({ backend, phase }: { backend: Backend; phase: 'setup' | 'login' | 'code' }) {
+  const [mode, setMode] = useState<Mode>(phase), [name, setName] = useState(''), [code, setCode] = useState(''), [email, setEmail] = useState(''), [pw, setPw] = useState('');
+  const [show, setShow] = useState(false), [err, setErr] = useState(''), [info, setInfo] = useState(''), [busy, setBusy] = useState(false), [skip, setSkip] = useState(false);
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const installed = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone;
+  // Auf dem iPhone teilen sich Safari und die installierte App keine Anmeldung
+  if (ios && !installed && !skip) return (
+    <main className="gate"><Drum level={75} target={75} size={90} /><h1>Zuerst zum Startbildschirm</h1>
+      <p>Tippe in Safari auf „Teilen“ und dann auf „Zum Home-Bildschirm“. Öffne danach die neue Fütter-App und melde dich dort an.</p>
+      <button className="plain" onClick={() => setSkip(true)}>Trotzdem im Browser anmelden</button></main>);
+  const [title, text, button] = WELCOME[mode], fresh = mode === 'setup' || mode === 'register';
+  const swap = (m: Mode) => { setMode(m); setErr(''); setInfo(''); };
+  const submit = async () => {
+    const c = code.toUpperCase().replace(/[^A-Z0-9]/g, ''), m = email.trim();
+    setErr(''); setInfo('');
+    if (fresh && pw.length < 8) return setErr('Das Passwort braucht mindestens 8 Zeichen.');
+    setBusy(true);
+    try {
+      if (mode === 'setup') await backend.setup(name.trim(), m, pw);
+      else if (mode === 'register') await backend.register(c, m, pw);
+      else if (mode === 'code') await backend.redeem(c);
+      else if (mode === 'login') await backend.login(m, pw);
+      else { await backend.resetPassword(m); setInfo('Wenn es zu dieser Adresse ein Konto gibt, ist die E-Mail unterwegs. Schau auch im Spam-Ordner nach.'); setBusy(false); }
+    } catch (e) { setErr((e as Error).message); setBusy(false); }
+  };
+  return (
+    <main className="gate"><Drum level={75} target={75} size={72} /><h1>{title}</h1>{text && <p>{text}</p>}
+      <form onSubmit={e => { e.preventDefault(); submit(); }}>
+        {mode === 'setup' && <label>Dein Name<input required value={name} onChange={e => setName(e.target.value)} maxLength={40} autoComplete="given-name" /></label>}
+        {(mode === 'register' || mode === 'code') && <label>Einladungscode<input required value={code} onChange={e => setCode(e.target.value)} maxLength={14} autoCapitalize="characters" autoComplete="off" className="code" /></label>}
+        {mode !== 'code' && <label>E-Mail<input required type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="username" /></label>}
+        {mode !== 'code' && mode !== 'reset' && <><label>{fresh ? 'Neues Passwort' : 'Passwort'}<input required type={show ? 'text' : 'password'} value={pw} onChange={e => setPw(e.target.value)} autoCapitalize="none" autoComplete={fresh ? 'new-password' : 'current-password'} />
+          {fresh && <small>Mindestens 8 Zeichen</small>}</label>
+          <label className="check"><input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)} />Passwort anzeigen</label></>}
+        {err && <p className="err" role="alert">{err}</p>}{info && <p role="status">{info}</p>}
+        <button className="main" disabled={busy}>{busy ? 'Einen Moment' : button}</button>
+      </form>
+      {mode === 'login' && <><button className="second" onClick={() => swap('register')}>Ich habe einen Einladungscode</button><button className="plain" onClick={() => swap('reset')}>Passwort vergessen</button></>}
+      {(mode === 'register' || mode === 'reset') && <button className="plain" onClick={() => swap('login')}>Zurück zur Anmeldung</button>}
+      {mode === 'code' && <button className="plain" onClick={() => backend.logout()}>Mit anderem Konto anmelden</button>}
+    </main>);
+}
+
+function Main({ backend, demo, data, meId }: { backend: Backend; demo: boolean; data: Data; meId: string }) {
+  const [stack, setStack] = useState<Page[]>([{ p: 'list' }]);
+  const [now, setNow] = useState(new Date()), [msg, setMsg] = useState(''), [online, setOnline] = useState(navigator.onLine);
+  const timer = useRef(0);
+  useEffect(() => {
+    const tick = () => { setNow(new Date()); setOnline(navigator.onLine); };
+    const i = setInterval(tick, 60_000), pop = () => setStack(s => (s.length > 1 ? s.slice(0, -1) : s));
+    addEventListener('online', tick); addEventListener('offline', tick); document.addEventListener('visibilitychange', tick);
+    if (!demo) addEventListener('popstate', pop);
+    return () => { clearInterval(i); removeEventListener('online', tick); removeEventListener('offline', tick); document.removeEventListener('visibilitychange', tick); removeEventListener('popstate', pop); };
+  }, [demo]);
+  const page = stack.at(-1)!;
+  useEffect(() => { scrollTo(0, 0); }, [page]);
+  const go = (p: Page) => { if (!demo) history.pushState(null, ''); setStack(s => [...s, p]); };
+  const back = () => { if (demo) setStack(s => (s.length > 1 ? s.slice(0, -1) : s)); else history.back(); };
+  const tab = (p: Page) => { if (!demo && stack.length > 1) history.go(1 - stack.length); setStack([p]); };
+  const toast = useCallback((t: string) => { setMsg(t); clearTimeout(timer.current); timer.current = window.setTimeout(() => setMsg(''), 4500); }, []);
+  const save = (ops: Op[], ok: string) => {
+    setNow(new Date());
+    backend.commit(ops, denied => toast(denied ? 'Nicht gespeichert: Jemand war schneller oder dir fehlt das Recht dazu.' : 'Nicht gespeichert. Bitte versuch es noch einmal.'));
+    toast(ok);
+  };
+  const me = data.members.find(m => m.id === meId);
+  const rows = useMemo(() => data.barrels.filter(b => b.active).map(b => ({ b, f: forecast(b, data.entries, data.config, now), d: duty(b, data.members, data.claims, data.entries, now) }))
+    .sort((x, y) => (x.f.dueIn ?? -999) - (y.f.dueIn ?? -999) || x.b.name.localeCompare(y.b.name, 'de')), [data, now]);
+  if (!me) return <main className="gate"><h1>Einen Moment</h1></main>;
+  const barrel = 'id' in page ? data.barrels.find(b => b.id === page.id) : undefined;
+  const waiting = data.entries.some(e => e.pending) || data.barrels.some(b => (b as { pending?: boolean }).pending);
+  const logout = () => {
+    if (waiting) return toast('Es gibt noch Einträge, die nicht übertragen sind. Melde dich ab, sobald du wieder Netz hast.');
+    if (demo) return toast('In der Vorschau gibt es keine Anmeldung.');
+    backend.logout().catch(() => toast('Abmelden hat nicht geklappt. Versuch es noch einmal.'));
+  };
+  const ctx: Ctx = { data, me, admin: me.role === 'admin', now, rows, go, back, save, toast, logout };
+  const top = page.p === 'list' || page.p === 'more';
+  return (
+    <div className="app">
+      {(!online || waiting) && <p className="net" role="status">{!online ? 'Kein Netz. Einträge werden später übertragen.' : 'Einträge werden noch übertragen.'}</p>}
+      {demo && <p className="net">Vorschau mit Beispieldaten. Nach dem Neuladen beginnt sie von vorn.</p>}
+      {page.p === 'list' && <List {...ctx} />}
+      {page.p === 'more' && <More {...ctx} />}
+      {page.p === 'barrel' && barrel && <Detail {...ctx} b={barrel} />}
+      {page.p === 'fill' && barrel && <Fill key={barrel.id} {...ctx} b={barrel} />}
+      {page.p === 'level' && barrel && <Level {...ctx} b={barrel} />}
+      {page.p === 'edit' && barrel && <Edit {...ctx} b={barrel} />}
+      {page.p === 'new' && <Edit {...ctx} />}
+      {page.p === 'hunters' && ctx.admin && <Hunters {...ctx} />}
+      {page.p === 'settings' && ctx.admin && <Settings {...ctx} />}
+      {msg && <p className="toast" role="status">{msg}</p>}
+      {top && <nav aria-label="Bereiche"><button aria-current={page.p === 'list'} onClick={() => tab({ p: 'list' })}>Tonnen</button><button aria-current={page.p === 'more'} onClick={() => tab({ p: 'more' })}>Mehr</button></nav>}
+    </div>);
+}
+
+const Head = ({ title, back, children }: { title: string; back?: () => void; children?: React.ReactNode }) => (
+  <header>{back && <button className="back" onClick={back}><svg width="12" height="20" viewBox="0 0 12 20" aria-hidden="true"><path d="M10 2 2 10l8 8" fill="none" stroke="currentColor" strokeWidth="3" /></svg>Zurück</button>}<h1>{title}</h1>{children}</header>);
+
+const who = (d: Duty, me: Member) => {
+  const n = d.member ? (d.member.id === me.id ? 'Du' : d.member.name) : 'Niemand';
+  if (d.why === 'claim') return `${n} ${n === 'Du' ? 'fährst' : 'fährt'} am ${short(d.claim!.until)} hin`;
+  return `${n}${d.why === 'substitute' ? ' als Vertretung' : ''} ${n === 'Du' ? 'bist' : 'ist'} zuständig`;
+};
+
+function List({ rows, me, go, data }: Ctx) {
+  const [filter, setFilter] = useState<'all' | 'mine' | 'due'>('all');
+  const due = rows.filter(r => r.f.light === 'red').length, soon = rows.filter(r => r.f.light === 'yellow').length;
+  const mine = rows.filter(r => r.d.member?.id === me.id);
+  const shown = filter === 'mine' ? mine : filter === 'due' ? rows.filter(r => r.f.light === 'red') : rows;
+  return (<>
+    <Head title={!rows.length ? 'Noch keine Tonnen' : due ? `${due} ${due === 1 ? 'Tonne braucht' : 'Tonnen brauchen'} Futter` : 'Alle Tonnen versorgt'}>
+      {!!rows.length && <p>{soon ? `${soon} ${soon === 1 ? 'weitere ist' : 'weitere sind'} bald fällig` : 'In den nächsten Tagen ist sonst nichts fällig'}</p>}
+    </Head>
+    <main>
+      {!!rows.length && <div className="seg" role="group" aria-label="Filter">
+        <button aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>Alle {rows.length}</button>
+        <button aria-pressed={filter === 'mine'} onClick={() => setFilter('mine')}>Meine {mine.length}</button>
+        <button aria-pressed={filter === 'due'} onClick={() => setFilter('due')}>Fällig {due}</button></div>}
+      <ul className="rows">{shown.map(({ b, f, d }) => {
+        const last = entriesOf(b.id, data.entries).filter(e => e.kind === 'fill').at(-1);
+        return <li key={b.id}><button onClick={() => go({ p: 'barrel', id: b.id })}>
+          <Drum level={f.levelNow} target={b.targetPct} />
+          <span className="info"><strong>{b.name}</strong><Status light={f.light}>{f.text}</Status>
+            <span className={d.member?.id === me.id ? 'me' : ''}>{who(d, me)}</span>
+            <small>{last ? `Zuletzt befüllt am ${short(last.at)}` : 'Noch nicht befüllt'}{f.emptyAt && f.light !== 'red' ? `, leer etwa am ${short(f.emptyAt)}` : ''}</small></span>
+        </button></li>; })}</ul>
+      {!shown.length && !!rows.length && <p className="empty">{filter === 'mine' ? 'Dir ist gerade keine Tonne zugeordnet.' : 'Keine Tonne ist fällig.'}</p>}
+      {!rows.length && <p className="empty">Lege die erste Tonne an, am besten direkt vor Ort. Dann übernimmt die App den Standort.</p>}
+      <button className={rows.length ? 'second' : 'main'} onClick={() => go({ p: 'new' })}>Tonne anlegen</button>
+    </main></>);
+}
+
+function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }) {
+  const [sheet, setSheet] = useState<'claim' | Entry | null>(null);
+  const f = forecast(b, data.entries, data.config, now), d = duty(b, data.members, data.claims, data.entries, now);
+  const claim = activeClaim(b, data.claims, data.entries, now), mine = claim?.memberId === me.id;
+  const name = (id: string) => data.members.find(m => m.id === id)?.name ?? 'Unbekannt';
+  const list = entriesOf(b.id, data.entries).reverse(), moves = data.moves.filter(m => m.barrelId === b.id).sort((x, y) => +y.at - +x.at);
+  const take = (key: string) => {
+    const old = data.claims.find(c => c.id === b.id), filled = old && fillSince(b.id, data.entries, old.createdAt);
+    save([{ type: 'set', col: 'claims', id: b.id, data: { memberId: me.id, until: endOfDay(key), createdAt: new Date(), replacesEntry: filled?.id ?? null } }], 'Eingetragen. Alle sehen, dass du hinfährst.');
+    setSheet(null);
+  };
+  const day = (n: number) => { const x = new Date(now); x.setDate(x.getDate() + n); return x; };
+  return (<>
+    <Head title={b.name} back={back} />
+    <main>
+      <section className="now"><Drum level={f.levelNow} target={b.targetPct} size={104} />
+        <div><Status light={f.light}>{f.text}</Status>
+          <p className="big">{f.levelNow === null ? 'Noch kein Füllstand' : f.levelNow < 1 ? 'Wahrscheinlich leer' : `Etwa ${Math.round(f.levelNow)} % voll`}</p>
+          <p>{b.liters} Liter, Ziel {b.targetPct} %</p>
+          {f.levelNow !== null && <p>{f.learned >= 2 ? `Geschätzt aus ${f.learned} Messungen` : 'Noch wenig Daten, vorsichtig geschätzt'}</p>}</div></section>
+      <p className="duty">{who(d, me)}{d.why !== 'owner' && <small>Stammjäger ist {name(b.ownerId)}</small>}</p>
+      <button className="main" onClick={() => go({ p: 'fill', id: b.id })}>Befüllen</button>
+      <div className="pair">
+        {mine ? <button className="second" onClick={() => save([{ type: 'delete', col: 'claims', id: b.id }], 'Ausgetragen. Der Stammjäger ist wieder zuständig.')}>Doch nicht</button>
+          : <button className="second" disabled={!!claim} onClick={() => setSheet('claim')}>Ich fahre hin</button>}
+        <button className="second" onClick={() => go({ p: 'level', id: b.id })}>Füllstand melden</button></div>
+      <h2>Verlauf</h2>
+      <ul className="log">{list.map(e => <li key={e.id}><div><strong>{e.kind === 'fill' ? `Befüllt von ${e.before} auf ${e.after} %` : `Füllstand ${e.before} %`}</strong>
+        <small>{long(e.at)}, {name(e.memberId)}{e.kg !== null ? `, ${num(e.kg)} kg ${data.config.feeds.find(x => x.id === e.feedId)?.name ?? ''}` : ''}{e.pending ? ', wird noch übertragen' : ''}</small>
+        {e.note && <p>{e.note}</p>}</div>
+        {(e.memberId === me.id || admin) && <button className="plain" onClick={() => setSheet(e)}>Löschen</button>}</li>)}
+        {!list.length && <li>Noch keine Einträge.</li>}</ul>
+      <h2>Standort</h2>
+      <p>{b.location ? `${b.location.lat.toFixed(5)}, ${b.location.lng.toFixed(5)}` : 'Noch nicht gesetzt.'}</p>
+      {moves.map(m => <p key={m.id}><small>Versetzt am {long(m.at)} von {name(m.memberId)}{m.from && `, vorher ${m.from.lat.toFixed(5)}, ${m.from.lng.toFixed(5)}`}</small></p>)}
+      <button className="second" onClick={() => go({ p: 'edit', id: b.id })}>Tonne bearbeiten oder versetzen</button>
+    </main>
+    {sheet === 'claim' && <Sheet title="Wann fährst du hin?" onClose={() => setSheet(null)}>
+      <button className="main" onClick={() => take(dayKey(now))}>Heute</button>
+      <button className="second" onClick={() => take(dayKey(day(1)))}>Morgen</button>
+      <button className="second" onClick={() => take(dayKey(day(2)))}>{day(2).toLocaleDateString('de-DE', { weekday: 'long' })}</button>
+      <label>Anderer Tag<input type="date" min={dayKey(now)} max={dayKey(day(21))} onChange={e => { const k = e.target.value; if (k >= dayKey(now) && k <= dayKey(day(21))) take(k); }} /></label></Sheet>}
+    {sheet && sheet !== 'claim' && <Sheet title="Eintrag löschen?" onClose={() => setSheet(null)}>
+      <p>Die App rechnet dann ohne diesen Eintrag vom {long(sheet.at)}.</p>
+      <button className="main" onClick={() => { save([{ type: 'update', col: 'entries', id: sheet.id, data: { voidedBy: me.id } }], 'Eintrag gelöscht.'); setSheet(null); }}>Eintrag löschen</button></Sheet>}
+  </>);
+}
+
+function Fill({ b, data, me, back, save }: Ctx & { b: Barrel }) {
+  const feeds = data.config.feeds, prev = [...entriesOf(b.id, data.entries)].reverse().find(e => e.kind === 'fill' && feeds.some(f => f.id === e.feedId))
+    ?? [...data.entries].filter(e => e.kind === 'fill' && !e.voidedBy && feeds.some(f => f.id === e.feedId)).sort((x, y) => +y.at - +x.at)[0];
+  const [before, setBefore] = useState<number | null>(null), [after, setAfter] = useState(b.targetPct);
+  const [feedId, setFeed] = useState(prev?.feedId ?? feeds[0].id), [kgText, setKg] = useState<string | null>(null), [note, setNote] = useState('');
+  const auto = kgFor(b.liters, before ?? 0, after, feeds.find(f => f.id === feedId)?.kgPerLiter ?? .75);
+  const kg = kgText === null ? auto : parseNum(kgText);
+  const problem = before === null ? 'Stelle zuerst ein, wie voll die Tonne war.' : after <= before ? 'Nach dem Befüllen muss mehr drin sein als vorher.' : kg === null || kg <= 0 || kg > 5000 ? 'Prüfe die Menge in kg.' : '';
+  const submit = () => {
+    if (problem) return;
+    save([{ type: 'set', col: 'entries', id: newId(), data: { barrelId: b.id, memberId: me.id, at: new Date(), kind: 'fill', before, after, feedId, kg, note: note.trim(), voidedBy: null } }], `${b.name}: Befüllung gespeichert.`);
+    back();
+  };
+  return (<><Head title={`${b.name} befüllen`} back={back} /><main>
+    <Slider label="So voll war sie vorher" value={before} onChange={setBefore} liters={b.liters} />
+    <Slider label="So voll ist sie jetzt" value={after} onChange={setAfter} liters={b.liters} target={b.targetPct} />
+    <div className="pair"><label>Futter<select value={feedId} onChange={e => setFeed(e.target.value)}>{feeds.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+      <label>Menge in kg<input inputMode="decimal" value={kgText ?? (before === null ? '' : num(auto))} placeholder="wird berechnet" onChange={e => setKg(e.target.value || null)} /></label></div>
+    <label>Notiz (freiwillig)<textarea rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></label>
+    <div className="dock">{problem && <p className="hint">{problem}</p>}<button className="main" disabled={!!problem} onClick={submit}>Befüllung speichern</button></div>
+  </main></>);
+}
+
+function Level({ b, me, back, save }: Ctx & { b: Barrel }) {
+  const [v, setV] = useState<number | null>(null), [note, setNote] = useState('');
+  return (<><Head title={`Füllstand ${b.name}`} back={back} /><main>
+    <Slider label="So voll ist sie gerade" value={v} onChange={setV} liters={b.liters} hint="Jede Meldung hilft der App, besser zu schätzen, wie lange eine Füllung reicht." />
+    <label>Notiz (freiwillig)<textarea rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></label>
+    <button className="main" disabled={v === null} onClick={() => {
+      save([{ type: 'set', col: 'entries', id: newId(), data: { barrelId: b.id, memberId: me.id, at: new Date(), kind: 'level', before: v, after: null, feedId: null, kg: null, note: note.trim(), voidedBy: null } }], `${b.name}: Füllstand gespeichert.`);
+      back();
+    }}>Füllstand speichern</button></main></>);
+}
+
+function Edit({ b, data, me, admin, back, save }: Ctx & { b?: Barrel }) {
+  const [name, setName] = useState(b?.name ?? ''), [liters, setLiters] = useState(b ? num(b.liters) : ''), [target, setTarget] = useState(b?.targetPct ?? 75);
+  const [owner, setOwner] = useState(b?.ownerId ?? me.id), [loc, setLoc] = useState<Loc | null>(b?.location ?? null), [gps, setGps] = useState(''), [ask, setAsk] = useState(false);
+  const l = parseNum(liters), ok = name.trim() && l && l > 0 && l <= 5000;
+  const locate = () => {
+    if (!navigator.geolocation) return setGps('Dieses Gerät kann den Standort nicht bestimmen.');
+    setGps('Standort wird bestimmt.');
+    navigator.geolocation.getCurrentPosition(
+      p => { setLoc({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy) }); setGps(`Standort übernommen, auf etwa ${Math.round(p.coords.accuracy)} m genau.`); },
+      e => setGps(e.code === 1 ? 'Der Standort ist für diese App nicht freigegeben. Erlaube ihn in den Einstellungen des Handys.' : 'Der Standort wurde nicht gefunden. Versuch es unter freiem Himmel noch einmal.'),
+      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 });
+  };
+  const submit = () => {
+    const id = b?.id ?? newId(), moved = b && loc && (b.location?.lat !== loc.lat || b.location?.lng !== loc.lng), base = { name: name.trim(), liters: l, targetPct: target, ownerId: owner, location: loc };
+    const ops: Op[] = [b ? { type: 'update', col: 'barrels', id, data: base } : { type: 'set', col: 'barrels', id, data: { ...base, active: true, createdBy: me.id, createdAt: new Date() } }];
+    if (moved) ops.push({ type: 'set', col: 'moves', id: newId(), data: { barrelId: id, memberId: me.id, at: new Date(), from: b.location, to: loc } });
+    save(ops, b ? 'Tonne gespeichert.' : 'Tonne angelegt. Melde jetzt noch den Füllstand.'); back();
+  };
+  return (<><Head title={b ? 'Tonne bearbeiten' : 'Tonne anlegen'} back={back} /><main>
+    <label>Name<input value={name} maxLength={60} placeholder="zum Beispiel Alte Eiche" onChange={e => setName(e.target.value)} /></label>
+    <label>Fassungsvermögen in Litern<input inputMode="decimal" value={liters} placeholder="zum Beispiel 30 oder 120" onChange={e => setLiters(e.target.value)} /></label>
+    <Slider label="Bis hierhin wird sie gefüllt" value={target} min={5} onChange={setTarget} liters={l ?? 0} hint="Große Tonnen müssen nicht voll werden. Die Ampel richtet sich nach diesem Ziel." />
+    <label>Stammjäger<select value={owner} disabled={!!b && !admin} onChange={e => setOwner(e.target.value)}>{data.members.filter(m => m.active || m.id === owner).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+      {b && !admin && <small>Den Stammjäger kann nur der Admin ändern.</small>}</label>
+    <fieldset className="loc"><legend>Standort</legend><p role="status">{gps || (loc ? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}` : 'Noch nicht gesetzt. Stell dich direkt neben die Tonne.')}</p>
+      <button type="button" className="second" onClick={locate}>{loc ? 'Hierher versetzen' : 'Aktuellen Standort übernehmen'}</button></fieldset>
+    <button className="main" disabled={!ok} onClick={submit}>{b ? 'Tonne speichern' : 'Tonne anlegen'}</button>
+    {b && admin && <button className="plain" onClick={() => setAsk(true)}>{b.active ? 'Tonne stilllegen' : 'Tonne wieder in Betrieb nehmen'}</button>}
+    {ask && b && <Sheet title={b.active ? `${b.name} stilllegen?` : `${b.name} wieder nutzen?`} onClose={() => setAsk(false)}>
+      <p>{b.active ? 'Sie verschwindet aus der Liste. Alle Einträge bleiben erhalten.' : 'Sie erscheint wieder in der Liste.'}</p>
+      <button className="main" onClick={() => { save([{ type: 'update', col: 'barrels', id: b.id, data: { active: !b.active } }], b.active ? 'Tonne stillgelegt.' : 'Tonne ist wieder in Betrieb.'); setAsk(false); back(); }}>{b.active ? 'Stilllegen' : 'Wieder nutzen'}</button></Sheet>}
+  </main></>);
+}
+
+function More({ data, me, admin, now, go, save, toast, logout }: Ctx) {
+  const today = dayKey(now), a = me.absence && me.absence.until >= today ? me.absence : null, others = data.members.filter(m => m.active && m.id !== me.id);
+  const [from, setFrom] = useState(a?.from ?? today), [until, setUntil] = useState(a?.until ?? ''), [sub, setSub] = useState(a?.substituteId ?? ''), [ask, setAsk] = useState(false);
+  const retired = data.barrels.filter(b => !b.active);
+  const set = (absence: Member['absence'], t: string) => save([{ type: 'update', col: 'members', id: me.id, data: { absence } }], t);
+  const german = (k: string) => k.split('-').reverse().join('.');
+  return (<><Head title={me.name}><p>{admin ? 'Admin' : 'Jäger'}</p></Head><main>
+    <h2>Abwesenheit</h2>
+    {a ? <><p>Vom {german(a.from)} bis {german(a.until)} vertritt dich {data.members.find(m => m.id === a.substituteId)?.name}.</p>
+      <button className="second" onClick={() => set(null, 'Abwesenheit beendet.')}>Abwesenheit beenden</button></>
+      : !others.length ? <p>Sobald weitere Jäger dabei sind, kannst du hier eine Vertretung eintragen.</p> : <>
+      <p>Trag eine Vertretung ein, die sich um deine Tonnen kümmert, solange du weg bist.</p>
+      <div className="pair"><label>Von<input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Bis<input type="date" min={from} value={until} onChange={e => setUntil(e.target.value)} /></label></div>
+      <label>Vertretung<select value={sub} onChange={e => setSub(e.target.value)}><option value="">Bitte wählen</option>{others.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+      <button className="second" disabled={!from || !until || !sub} onClick={() => until < from || until < today ? toast('Das Ende liegt vor dem Beginn oder in der Vergangenheit.') : set({ from, until, substituteId: sub }, 'Vertretung eingetragen.')}>Vertretung eintragen</button></>}
+    {admin && <><h2>Verwaltung</h2><button className="second" onClick={() => go({ p: 'hunters' })}>Jäger und Einladungen</button><button className="second" onClick={() => go({ p: 'settings' })}>Futterarten und Zeiten</button></>}
+    {!!retired.length && <><h2>Stillgelegte Tonnen</h2><ul className="log">{retired.map(b => <li key={b.id}><strong>{b.name}</strong><button className="plain" onClick={() => go({ p: 'edit', id: b.id })}>Ansehen</button></li>)}</ul></>}
+    {data.barrels.some(b => b.location) && <p className="hint">Karte, Push-Nachrichten, Mischrechner und Futterlager folgen in den nächsten Schritten.</p>}
+    <h2>Konto</h2><button className="second" onClick={() => setAsk(true)}>Abmelden</button>
+    {ask && <Sheet title="Abmelden?" onClose={() => setAsk(false)}><p>Zum Anmelden brauchst du wieder deine E-Mail und dein Passwort.</p><button className="main" onClick={() => { setAsk(false); logout(); }}>Abmelden</button></Sheet>}
+  </main></>);
+}
+
+function Hunters({ data, me, back, save, toast }: Ctx) {
+  const [name, setName] = useState(''), [inv, setInv] = useState<{ name: string; code: string } | null>(null);
+  const invite = (id: string, n: string, extra: Op[] = []) => {
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', code = [...crypto.getRandomValues(new Uint8Array(10))].map(x => abc[x % 32]).join('');
+    save([...extra, { type: 'set', col: 'invites', id: code, data: { memberId: id, usedBy: null, expiresAt: new Date(Date.now() + 14 * 86_400_000) } }], 'Einladung erstellt.');
+    setInv({ name: n, code });
+  };
+  const add = () => { const id = newId(); invite(id, name.trim(), [{ type: 'set', col: 'members', id, data: { name: name.trim(), role: 'jaeger', active: true, absence: null } }]); setName(''); };
+  const nice = inv ? inv.code.slice(0, 5) + '-' + inv.code.slice(5) : '';
+  const text = inv ? `Hallo ${inv.name}, hier ist dein Zugang zur Fütter-App:\n\n1. Öffne ${import.meta.env.MODE === 'demo' ? 'https://eure-app.web.app' : location.origin + location.pathname}\n2. Füge die Seite zum Startbildschirm hinzu und öffne sie von dort.\n3. Tippe auf „Ich habe einen Einladungscode“ und gib diesen Code ein: ${nice}\n4. Lege dein Passwort fest. Danach meldest du dich mit E-Mail und Passwort an.\n\nDer Code gilt 14 Tage und nur einmal.` : '';
+  const toggle = (m: Member) => {
+    const n = data.barrels.filter(b => b.active && b.ownerId === m.id).length;
+    if (m.active && n) return toast(`${m.name} ist noch Stammjäger von ${n} ${n === 1 ? 'Tonne' : 'Tonnen'}. Gib sie zuerst an jemand anderen ab.`);
+    save([{ type: 'update', col: 'members', id: m.id, data: { active: !m.active } }], m.active ? `${m.name} hat keinen Zugang mehr.` : `${m.name} hat wieder Zugang.`);
+  };
+  return (<><Head title="Jäger" back={back} /><main>
+    <ul className="log">{[...data.members].sort((x, y) => x.name.localeCompare(y.name, 'de')).map(m => <li key={m.id}><div><strong>{m.name}</strong><small>{!m.active ? 'Gesperrt' : m.role === 'admin' ? 'Admin' : 'Jäger'}</small>
+      <div className="acts">{m.active && <button className="plain" onClick={() => invite(m.id, m.name)}>Neuen Code erstellen</button>}
+        {m.id !== me.id && <><button className="plain" onClick={() => save([{ type: 'update', col: 'members', id: m.id, data: { role: m.role === 'admin' ? 'jaeger' : 'admin' } }], 'Rolle geändert.')}>{m.role === 'admin' ? 'Admin-Rechte entziehen' : 'Zum Admin machen'}</button>
+          <button className="plain" onClick={() => toggle(m)}>{m.active ? 'Sperren' : 'Wieder freigeben'}</button></>}</div></div></li>)}</ul>
+    <h2>Jäger einladen</h2>
+    <label>Name<input value={name} maxLength={40} onChange={e => setName(e.target.value)} /></label>
+    <button className="main" disabled={!name.trim()} onClick={add}>Einladung erstellen</button>
+    {inv && <Sheet title={`Einladung für ${inv.name}`} close="Fertig" onClose={() => setInv(null)}><p className="code">{nice}</p><p>Schick den Text an {inv.name}. Der Code wird später nicht noch einmal angezeigt.</p><textarea readOnly rows={6} value={text} />
+      <button className="main" onClick={() => navigator.share ? navigator.share({ text }).catch(() => {}) : navigator.clipboard.writeText(text).then(() => toast('Text kopiert.'), () => toast('Kopieren ging nicht. Markiere den Text von Hand.'))}>{'share' in navigator ? 'Einladung teilen' : 'Text kopieren'}</button></Sheet>}
+  </main></>);
+}
+
+const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+function Settings({ data, back, save }: Ctx) {
+  const c = data.config, [v, setV] = useState({ r: num(c.regularDays), w: num(c.winterDays), y: num(c.yellowDays), f: c.winterFrom, t: c.winterTo });
+  const [feeds, setFeeds] = useState(c.feeds.map(f => ({ ...f, kg: num(f.kgPerLiter) })));
+  const day = (s: string, min: number) => { const n = parseNum(s); return n !== null && n >= min && n <= 90 ? n : null; };
+  const r = day(v.r, 1), w = day(v.w, 1), y = day(v.y, 0), kgs = feeds.map(f => parseNum(f.kg)), ok = r && w && y !== null && feeds.every((f, i) => f.name.trim() && kgs[i] && kgs[i]! > 0 && kgs[i]! <= 3);
+  const month = (k: 'f' | 't', label: string) => <label>{label}<select value={v[k]} onChange={e => setV({ ...v, [k]: +e.target.value })}>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select></label>;
+  return (<><Head title="Futterarten und Zeiten" back={back} /><main>
+    <h2>Futterarten</h2><p>Wiegt einen Liter ab und tragt das Gewicht ein. 0,75 kg ist nur eine Schätzung.</p>
+    {feeds.map((f, i) => <div className="feed" key={f.id}><label>Futter<input value={f.name} maxLength={60} onChange={e => setFeeds(feeds.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} /></label>
+      <label>kg je Liter<input inputMode="decimal" value={f.kg} onChange={e => setFeeds(feeds.map((x, j) => j === i ? { ...x, kg: e.target.value } : x))} /></label></div>)}
+    <button className="second" onClick={() => setFeeds([...feeds, { id: newId(), name: '', kgPerLiter: .75, kg: '0,75' }])}>Futterart hinzufügen</button>
+    <h2>So lange reicht eine Füllung</h2><p>Diese Werte gelten nur, bis die App genug Messungen hat.</p>
+    <div className="pair"><label>Regelzeit, Tage<input inputMode="numeric" value={v.r} onChange={e => setV({ ...v, r: e.target.value })} /></label><label>Winter, Tage<input inputMode="numeric" value={v.w} onChange={e => setV({ ...v, w: e.target.value })} /></label></div>
+    <div className="pair">{month('f', 'Winter ab')}{month('t', 'Winter bis Ende')}</div>
+    <label>Gelb ab so vielen Tagen vorher<input inputMode="numeric" value={v.y} onChange={e => setV({ ...v, y: e.target.value })} /></label>
+    <button className="main" disabled={!ok} onClick={() => { const cfg: Config = { regularDays: r!, winterDays: w!, yellowDays: y!, winterFrom: v.f, winterTo: v.t, feeds: feeds.map((f, i) => ({ id: f.id, name: f.name.trim(), kgPerLiter: kgs[i]! })) };
+      save([{ type: 'update', col: 'config', id: 'app', data: cfg }], 'Einstellungen gespeichert.'); back(); }}>Einstellungen speichern</button>
+  </main></>);
+}

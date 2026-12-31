@@ -1,0 +1,155 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function hasAccount() {
+      return signedIn() && exists(/databases/$(database)/documents/accounts/$(request.auth.uid));
+    }
+    function me() {
+      return get(/databases/$(database)/documents/accounts/$(request.auth.uid)).data.memberId;
+    }
+    function member() {
+      return get(/databases/$(database)/documents/members/$(me())).data;
+    }
+    function isMember() { return hasAccount() && member().active == true; }
+    function isAdmin() { return isMember() && member().role == 'admin'; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // Ersteinrichtung: nur solange config/setup noch nicht existiert
+    function setupAfter() {
+      return getAfter(/databases/$(database)/documents/config/setup).data;
+    }
+    function setupNow() {
+      return signedIn()
+        && !exists(/databases/$(database)/documents/config/setup)
+        && setupAfter().uid == request.auth.uid;
+    }
+
+    match /config/setup {
+      // Nur Kennungen, keine Namen: Die App muss vor der Anmeldung wissen, ob sie schon eingerichtet ist
+      allow get: if true;
+      allow create: if setupNow()
+        && getAfter(/databases/$(database)/documents/accounts/$(request.auth.uid)).data.memberId == request.resource.data.memberId
+        && getAfter(/databases/$(database)/documents/members/$(request.resource.data.memberId)).data.role == 'admin';
+    }
+    match /config/app {
+      allow get: if isMember();
+      allow create: if setupNow();
+      allow update: if isAdmin();
+    }
+
+    function validMember() {
+      return request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 40
+        && request.resource.data.role in ['admin', 'jaeger']
+        && request.resource.data.active is bool;
+    }
+    match /members/{id} {
+      allow read: if isMember();
+      allow create: if validMember() && (isAdmin() || (setupNow() && setupAfter().memberId == id));
+      allow update: if validMember()
+        && (isAdmin() || (isMember() && me() == id && changed().hasOnly(['absence'])));
+    }
+
+    // Verknuepft ein Konto (E-Mail und Passwort) mit einem Jaeger. Nur mit gueltigem Einladungscode.
+    function invite(code) {
+      return get(/databases/$(database)/documents/invites/$(code)).data;
+    }
+    function redeemsInvite() {
+      return request.resource.data.code is string
+        && invite(request.resource.data.code).usedBy == null
+        && invite(request.resource.data.code).expiresAt > request.time
+        && invite(request.resource.data.code).memberId == request.resource.data.memberId
+        && getAfter(/databases/$(database)/documents/invites/$(request.resource.data.code)).data.usedBy == request.auth.uid;
+    }
+    match /accounts/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && (redeemsInvite() || (setupNow() && setupAfter().memberId == request.resource.data.memberId));
+    }
+    match /invites/{code} {
+      // Wer den Code kennt, darf ihn vor der Registrierung pruefen. Auflisten kann ihn niemand.
+      allow get: if true;
+      allow create: if isAdmin()
+        && request.resource.data.usedBy == null
+        && request.resource.data.memberId is string
+        && request.resource.data.expiresAt is timestamp;
+      allow update: if signedIn()
+        && resource.data.usedBy == null
+        && changed().hasOnly(['usedBy'])
+        && request.resource.data.usedBy == request.auth.uid
+        && getAfter(/databases/$(database)/documents/accounts/$(request.auth.uid)).data.memberId == resource.data.memberId;
+    }
+
+    function validBarrel() {
+      return request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 60
+        && request.resource.data.liters is number
+        && request.resource.data.liters > 0
+        && request.resource.data.liters <= 5000
+        && request.resource.data.targetPct is number
+        && request.resource.data.targetPct >= 5
+        && request.resource.data.targetPct <= 100
+        && request.resource.data.ownerId is string
+        && request.resource.data.active is bool;
+    }
+    // Jeder darf anlegen, aendern und versetzen. Stammjaeger und Stilllegung aendert nur der Admin.
+    match /barrels/{id} {
+      allow read: if isMember();
+      allow create: if isMember() && validBarrel();
+      allow update: if validBarrel()
+        && (isAdmin() || (isMember() && !changed().hasAny(['active', 'ownerId'])));
+    }
+    match /moves/{id} {
+      allow read: if isMember();
+      allow create: if isMember() && request.resource.data.memberId == me();
+    }
+
+    function validEntry() {
+      return request.resource.data.memberId == me()
+        && request.resource.data.barrelId is string
+        && request.resource.data.at is timestamp
+        && request.resource.data.at < request.time + duration.value(10, 'm')
+        && request.resource.data.before is number
+        && request.resource.data.before >= 0
+        && request.resource.data.before <= 100
+        && (request.resource.data.kind == 'level'
+          || (request.resource.data.kind == 'fill'
+            && request.resource.data.after is number
+            && request.resource.data.after > request.resource.data.before
+            && request.resource.data.after <= 100));
+    }
+    // Eintraege werden nie geloescht, nur als storniert markiert.
+    match /entries/{id} {
+      allow read: if isMember();
+      allow create: if isMember() && validEntry();
+      allow update: if isMember()
+        && changed().hasOnly(['voidedBy'])
+        && request.resource.data.voidedBy == me()
+        && (resource.data.memberId == me() || isAdmin());
+    }
+
+    function filledSinceClaim(barrelId) {
+      return request.resource.data.replacesEntry is string
+        && get(/databases/$(database)/documents/entries/$(request.resource.data.replacesEntry)).data.barrelId == barrelId
+        && get(/databases/$(database)/documents/entries/$(request.resource.data.replacesEntry)).data.kind == 'fill'
+        && get(/databases/$(database)/documents/entries/$(request.resource.data.replacesEntry)).data.at >= resource.data.createdAt;
+    }
+    // Eine laufende Uebernahme kann niemand anders ueberschreiben.
+    match /claims/{barrelId} {
+      allow read: if isMember();
+      allow create, update: if isMember()
+        && request.resource.data.memberId == me()
+        && request.resource.data.until is timestamp
+        && request.resource.data.until > request.time
+        && request.resource.data.createdAt is timestamp
+        && (resource == null
+          || resource.data.memberId == me()
+          || resource.data.until < request.time
+          || filledSinceClaim(barrelId));
+      allow delete: if isMember() && resource.data.memberId == me();
+    }
+  }
+}
