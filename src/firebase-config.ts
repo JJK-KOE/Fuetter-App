@@ -7,3 +7,6 @@ export const firebaseConfig = {
   messagingSenderId: '374517398984',
   appId: '1:374517398984:web:523f0665f001eacdee94fd',
 };
+
+/** Öffentlicher Web-Push-Schlüssel: Firebase, Projekteinstellungen, Cloud Messaging, Web-Push-Zertifikate. Leer = Push noch nicht eingerichtet. */
+export const vapidKey: string = '';

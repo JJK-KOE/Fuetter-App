@@ -131,6 +131,31 @@ service cloud.firestore {
         && (resource.data.memberId == me() || isAdmin());
     }
 
+    // Handlungsbedarf: jeder meldet, jeder kann uebernehmen und erledigen
+    match /issues/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.memberId == me()
+        && request.resource.data.barrelId is string
+        && request.resource.data.at is timestamp
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 500
+        && request.resource.data.takenBy == null
+        && request.resource.data.doneBy == null;
+      allow update: if isMember()
+        && changed().hasOnly(['takenBy', 'doneBy', 'doneAt'])
+        && (request.resource.data.takenBy == resource.data.takenBy
+          || request.resource.data.takenBy == me()
+          || (request.resource.data.takenBy == null && resource.data.takenBy == me()))
+        && (request.resource.data.doneBy == null || request.resource.data.doneBy == me());
+    }
+    // Geraeteadressen fuer Push. Lesen kann sie nur der Versand.
+    match /pushTokens/{token} {
+      allow create, update: if isMember() && request.resource.data.memberId == me();
+      allow delete: if isMember() && (resource == null || resource.data.memberId == me());
+    }
+
     function filledSinceClaim(barrelId) {
       return request.resource.data.replacesEntry is string
         && get(/databases/$(database)/documents/entries/$(request.resource.data.replacesEntry)).data.barrelId == barrelId

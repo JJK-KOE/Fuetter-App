@@ -9,14 +9,17 @@ export type Entry = {
 };
 export type Claim = { id: string; memberId: string; until: Date; createdAt: Date; replacesEntry: string | null };
 export type Move = { id: string; barrelId: string; memberId: string; at: Date; from: Loc | null; to: Loc };
+/** Handlungsbedarf an einer Tonne; offen, solange doneBy leer ist */
+export type Issue = { id: string; barrelId: string; memberId: string; at: Date; text: string; takenBy: string | null; doneBy: string | null; doneAt: Date | null; pending?: boolean };
 export type Feed = { id: string; name: string; kgPerLiter: number };
 export type Config = { /** Angenommener Verbrauch je Tonne, bis genug Messungen da sind */ litersPerDay: number; winterFrom: number; winterTo: number; yellowDays: number; feeds: Feed[] };
 
-export type Data = { members: Member[]; barrels: Barrel[]; entries: Entry[]; claims: Claim[]; moves: Move[]; config: Config };
+export type Data = { members: Member[]; barrels: Barrel[]; entries: Entry[]; claims: Claim[]; moves: Move[]; issues: Issue[]; config: Config };
+export type PushState = 'soon' | 'install' | 'unsupported' | 'denied' | 'off' | 'on';
 export type State =
   | { phase: 'loading' } | { phase: 'offline' } | { phase: 'setup' } | { phase: 'login' } | { phase: 'code' }
   | { phase: 'blocked' } | { phase: 'error'; message: string }
-  | { phase: 'ready'; meId: string; data: Data };
+  | { phase: 'ready'; meId: string; data: Data; /** Zugriffsregeln in Firebase sind älter als die App */ oldRules?: boolean };
 
 export type Op =
   | { type: 'set' | 'update'; col: string; id: string; data: Record<string, unknown> }
@@ -34,6 +37,10 @@ export interface Backend {
   login(email: string, password: string): Promise<void>;
   resetPassword(email: string): Promise<void>;
   logout(): Promise<void>;
+  pushState(): Promise<PushState>;
+  pushOn(): Promise<void>;
+  pushOff(): Promise<void>;
+  pushTest(): Promise<void>;
 }
 export const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 20);
 export const defaultConfig: Config = {

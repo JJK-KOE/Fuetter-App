@@ -2,7 +2,7 @@
 
 Web-App fürs Smartphone, mit der die Jäger im Revier ihre Futtertonnen gemeinsam verwalten.
 
-**Stand: Teil 1.** Anmeldung mit E-Mail und Passwort (Zugang nur mit Einladungscode), Tonnen anlegen und versetzen, Übersicht mit lernender Ampel, Befüllung, Übernahme und Vertretung. Es folgen Push und Handlungsbedarf, Karte, Futterphasen, Lager und Auswertung.
+**Stand: Teil 2.** Anmeldung mit E-Mail und Passwort (Zugang nur mit Einladungscode), Tonnen anlegen und versetzen, Übersicht mit lernender Ampel, Befüllung, Übernahme und Vertretung. Dazu Handlungsbedarf und Push-Nachrichten. Es folgen Karte, Futterphasen, Lager und Auswertung.
 
 - **Website:** GitHub Pages, geht bei jeder Änderung auf `main` automatisch online
 - **Daten und Anmeldung:** Firebase-Projekt `futter-app-47c26` (Firestore in Frankfurt, Authentication mit E-Mail/Passwort)
@@ -15,6 +15,22 @@ Web-App fürs Smartphone, mit der die Jäger im Revier ihre Futtertonnen gemeins
 4. **Jäger einladen:** In der App unter „Mehr“, „Jäger und Einladungen“. Jeder Code gilt 14 Tage und einmal. Danach meldet sich der Jäger mit E-Mail und Passwort an.
 
 **Wichtig:** Änderungen an `firestore.rules` gehen nicht automatisch online, sie müssen in der Konsole neu eingefügt werden.
+
+## Push-Nachrichten
+
+Den Versand übernehmen Cloud Functions im Ordner `functions` (Tarif Blaze nötig):
+- **handlungsbedarf:** sofort an alle anderen, zwischen 21 und 7 Uhr erst am Morgen
+- **taeglichePruefung:** jeden Morgen um 7:30 Uhr, höchstens eine Nachricht zu fälligen Tonnen je Jäger
+- **testnachricht:** beim Einschalten von Push in der App
+
+`functions/index.js` wird mit `npm run build:functions` aus `functions-src/` erzeugt. Änderungen daran gehen **nicht** automatisch online, sondern so:
+
+```
+npm.cmd install --prefix functions
+npx.cmd -y firebase-tools@latest deploy --only functions --project futter-app-47c26
+```
+
+Der Web-Push-Schlüssel steht in `src/firebase-config.ts`. Solange er leer ist, bietet die App Push nicht an.
 
 ## Entwicklung
 
@@ -29,6 +45,7 @@ Web-App fürs Smartphone, mit der die Jäger im Revier ihre Futtertonnen gemeins
 | `src/firebase.ts` | Anmeldung, Datenbank, Nutzung ohne Netz |
 | `src/firebase-config.ts` | Kennung des Firebase-Projekts (öffentlich) |
 | `.github/workflows/pages.yml` | Prüfen, bauen, veröffentlichen |
+| `src/notify.ts` | Wer wann welche Push-Nachricht bekommt |
 | `src/demo.ts` | Beispieldaten der Vorschau |
 | `firestore.rules` | Wer darf was lesen und ändern |
 | `tests/` | Tests der Berechnungen |

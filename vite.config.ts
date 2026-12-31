@@ -16,6 +16,8 @@ export default defineConfig(({ mode }) => ({
           injectRegister: 'script',
           includeAssets: ['apple-touch-icon.png'],
           workbox: {
+            importScripts: ['push-sw.js'],
+            globIgnores: ['push-sw.js'],
             globPatterns: ['**/*.{js,css,html,png,woff2}'],
           },
           manifest: {

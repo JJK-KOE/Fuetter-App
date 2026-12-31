@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:demo": "vite build --mode demo",
-    "test": "vitest run tests/logic.test.ts"
+    "test": "vitest run",
+    "build:functions": "esbuild functions-src/index.ts --bundle --platform=node --target=node22 --format=cjs --external:firebase-admin --external:firebase-functions --outfile=functions/index.js --banner:js=\"process.env.TZ='Europe/Berlin'; // erzeugt aus functions-src, nicht von Hand aendern\""
   },
   "dependencies": {
     "@fontsource/barlow": "^6.0.2",
@@ -19,6 +20,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "esbuild": "^0.28.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vite-plugin-pwa": "^2.0.0",

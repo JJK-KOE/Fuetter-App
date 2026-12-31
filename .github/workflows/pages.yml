@@ -25,6 +25,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # functions/index.js muss zum Quellcode passen
+      - run: npm run build:functions && git diff --exit-code functions/index.js
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { activeClaim, dayKey, duty, endOfDay, entriesOf, fillSince, forecast, kgFor, num, parseNum, type Duty, type Forecast } from './logic';
-import { newId, type Backend, type Barrel, type Config, type Data, type Entry, type Loc, type Member, type Op, type State } from './types';
+import { newId, type Backend, type Barrel, type Config, type Data, type Entry, type Issue, type Loc, type Member, type Op, type PushState, type State } from './types';
 import { Drum, Sheet, Slider, Status } from './ui';
 
-type Page = { p: 'list' } | { p: 'more' } | { p: 'barrel' | 'fill' | 'level' | 'edit'; id: string } | { p: 'new' } | { p: 'hunters' } | { p: 'settings' };
+type Page = { p: 'list' } | { p: 'more' } | { p: 'barrel' | 'fill' | 'level' | 'edit' | 'issue'; id: string } | { p: 'new' } | { p: 'hunters' } | { p: 'settings' };
 type Row = { b: Barrel; f: Forecast; d: Duty };
-type Ctx = { data: Data; me: Member; admin: boolean; now: Date; rows: Row[]; go: (p: Page) => void; back: () => void; save: (ops: Op[], msg: string) => void; toast: (s: string) => void; logout: () => void };
+type Ctx = { data: Data; me: Member; admin: boolean; now: Date; rows: Row[]; go: (p: Page) => void; back: () => void; save: (ops: Op[], msg: string) => void; toast: (s: string) => void; logout: () => void; backend: Backend; oldRules: boolean; push: PushState; setPush: (p: PushState) => void };
 
 const short = (d: Date) => d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
 const long = (d: Date) => d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ', ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -13,7 +13,7 @@ const long = (d: Date) => d.toLocaleDateString('de-DE', { weekday: 'short', day:
 export function App({ backend, demo }: { backend: Backend; demo: boolean }) {
   const [s, setS] = useState<State>({ phase: 'loading' });
   useEffect(() => { backend.start(setS); }, [backend]);
-  if (s.phase === 'ready') return <Main backend={backend} demo={demo} data={s.data} meId={s.meId} />;
+  if (s.phase === 'ready') return <Main backend={backend} demo={demo} data={s.data} meId={s.meId} oldRules={!!s.oldRules} />;
   if (s.phase === 'setup' || s.phase === 'login' || s.phase === 'code') return <Welcome key={s.phase} backend={backend} phase={s.phase} />;
   const text = {
     loading: ['Einen Moment', 'Die Tonnen werden geladen.'],
@@ -76,10 +76,11 @@ function Welcome({ backend, phase }: { backend: Backend; phase: 'setup' | 'login
     </main>);
 }
 
-function Main({ backend, demo, data, meId }: { backend: Backend; demo: boolean; data: Data; meId: string }) {
+function Main({ backend, demo, data, meId, oldRules }: { backend: Backend; demo: boolean; data: Data; meId: string; oldRules: boolean }) {
   const [stack, setStack] = useState<Page[]>([{ p: 'list' }]);
   const [now, setNow] = useState(new Date()), [msg, setMsg] = useState(''), [online, setOnline] = useState(navigator.onLine);
-  const timer = useRef(0);
+  const timer = useRef(0), [push, setPush] = useState<PushState>('soon');
+  useEffect(() => { backend.pushState().then(setPush); }, [backend]);
   useEffect(() => {
     const tick = () => { setNow(new Date()); setOnline(navigator.onLine); };
     const i = setInterval(tick, 60_000), pop = () => setStack(s => (s.length > 1 ? s.slice(0, -1) : s));
@@ -91,6 +92,17 @@ function Main({ backend, demo, data, meId }: { backend: Backend; demo: boolean; 
   useEffect(() => { scrollTo(0, 0); }, [page]);
   const go = (p: Page) => { if (!demo) history.pushState(null, ''); setStack(s => [...s, p]); };
   const back = () => { if (demo) setStack(s => (s.length > 1 ? s.slice(0, -1) : s)); else history.back(); };
+  // Antippen einer Push-Nachricht öffnet die Tonne
+  const known = useRef<(id: string) => void>(() => {});
+  known.current = id => { if (data.barrels.some(b => b.id === id)) go({ p: 'barrel', id }); };
+  useEffect(() => {
+    if (demo) return;
+    const m = location.hash.match(/^#tonne-(\w+)$/);
+    if (m) { history.replaceState(null, '', location.pathname); known.current(m[1]); }
+    const on = (e: MessageEvent) => { if (typeof e.data?.openBarrel === 'string') known.current(e.data.openBarrel); };
+    navigator.serviceWorker?.addEventListener('message', on);
+    return () => navigator.serviceWorker?.removeEventListener('message', on);
+  }, [demo]);
   const tab = (p: Page) => { if (!demo && stack.length > 1) history.go(1 - stack.length); setStack([p]); };
   const toast = useCallback((t: string) => { setMsg(t); clearTimeout(timer.current); timer.current = window.setTimeout(() => setMsg(''), 4500); }, []);
   const save = (ops: Op[], ok: string) => {
@@ -103,13 +115,13 @@ function Main({ backend, demo, data, meId }: { backend: Backend; demo: boolean; 
     .sort((x, y) => (x.f.dueIn ?? -999) - (y.f.dueIn ?? -999) || x.b.name.localeCompare(y.b.name, 'de')), [data, now]);
   if (!me) return <main className="gate"><h1>Einen Moment</h1></main>;
   const barrel = 'id' in page ? data.barrels.find(b => b.id === page.id) : undefined;
-  const waiting = data.entries.some(e => e.pending) || data.barrels.some(b => (b as { pending?: boolean }).pending);
+  const waiting = data.entries.some(e => e.pending) || data.issues.some(i => i.pending) || data.barrels.some(b => (b as { pending?: boolean }).pending);
   const logout = () => {
     if (waiting) return toast('Es gibt noch Einträge, die nicht übertragen sind. Melde dich ab, sobald du wieder Netz hast.');
     if (demo) return toast('In der Vorschau gibt es keine Anmeldung.');
     backend.logout().catch(() => toast('Abmelden hat nicht geklappt. Versuch es noch einmal.'));
   };
-  const ctx: Ctx = { data, me, admin: me.role === 'admin', now, rows, go, back, save, toast, logout };
+  const ctx: Ctx = { data, me, admin: me.role === 'admin', now, rows, go, back, save, toast, logout, backend, oldRules, push, setPush };
   const top = page.p === 'list' || page.p === 'more';
   return (
     <div className="app">
@@ -120,6 +132,7 @@ function Main({ backend, demo, data, meId }: { backend: Backend; demo: boolean; 
       {page.p === 'barrel' && barrel && <Detail {...ctx} b={barrel} />}
       {page.p === 'fill' && barrel && <Fill key={barrel.id} {...ctx} b={barrel} />}
       {page.p === 'level' && barrel && <Level {...ctx} b={barrel} />}
+      {page.p === 'issue' && barrel && <Report {...ctx} b={barrel} />}
       {page.p === 'edit' && barrel && <Edit {...ctx} b={barrel} />}
       {page.p === 'new' && <Edit {...ctx} />}
       {page.p === 'hunters' && ctx.admin && <Hunters {...ctx} />}
@@ -138,29 +151,36 @@ const who = (d: Duty, me: Member) => {
   return `${n}${d.why === 'substitute' ? ' als Vertretung' : ''} ${n === 'Du' ? 'bist' : 'ist'} zuständig`;
 };
 
-function List({ rows, me, go, data }: Ctx) {
-  const [filter, setFilter] = useState<'all' | 'mine' | 'due'>('all');
+const isOpen = (i: Issue) => !i.doneBy;
+function List({ rows, me, go, data, push }: Ctx) {
+  const [filter, setFilter] = useState<'all' | 'mine' | 'due' | 'todo'>('all');
+  const [later, setLater] = useState(() => { try { return localStorage.getItem('fuetter-push-later') === '1'; } catch { return false; } });
+  const issues = (id: string) => data.issues.filter(i => i.barrelId === id && isOpen(i)), todo = rows.filter(r => issues(r.b.id).length);
   const due = rows.filter(r => r.f.light === 'red').length, soon = rows.filter(r => r.f.light === 'yellow').length;
   const mine = rows.filter(r => r.d.member?.id === me.id);
-  const shown = filter === 'mine' ? mine : filter === 'due' ? rows.filter(r => r.f.light === 'red') : rows;
+  const shown = filter === 'mine' ? mine : filter === 'due' ? rows.filter(r => r.f.light === 'red') : filter === 'todo' ? todo : rows;
   return (<>
     <Head title={!rows.length ? 'Noch keine Tonnen' : due ? `${due} ${due === 1 ? 'Tonne braucht' : 'Tonnen brauchen'} Futter` : 'Alle Tonnen versorgt'}>
       {!!rows.length && <p>{soon ? `${soon} ${soon === 1 ? 'weitere ist' : 'weitere sind'} bald fällig` : 'In den nächsten Tagen ist sonst nichts fällig'}</p>}
     </Head>
     <main>
+      {(push === 'off' || push === 'install') && !later && <aside><p><strong>Verpasse keine fällige Tonne.</strong> Schalte Push-Nachrichten auf diesem Handy ein.</p>
+        <button className="main" onClick={() => go({ p: 'more' })}>Push einrichten</button><button className="plain" onClick={() => { setLater(true); try { localStorage.setItem('fuetter-push-later', '1'); } catch { /* egal */ } }}>Später</button></aside>}
       {!!rows.length && <div className="seg" role="group" aria-label="Filter">
         <button aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>Alle {rows.length}</button>
         <button aria-pressed={filter === 'mine'} onClick={() => setFilter('mine')}>Meine {mine.length}</button>
-        <button aria-pressed={filter === 'due'} onClick={() => setFilter('due')}>Fällig {due}</button></div>}
+        <button aria-pressed={filter === 'due'} onClick={() => setFilter('due')}>Fällig {due}</button>
+        <button aria-pressed={filter === 'todo'} onClick={() => setFilter('todo')}>Zu tun {todo.length}</button></div>}
       <ul className="rows">{shown.map(({ b, f, d }) => {
         const last = entriesOf(b.id, data.entries).filter(e => e.kind === 'fill').at(-1);
         return <li key={b.id}><button onClick={() => go({ p: 'barrel', id: b.id })}>
           <Drum level={f.levelNow} target={b.targetPct} />
           <span className="info"><strong>{b.name}</strong><Status light={f.light}>{f.text}</Status>
+            {issues(b.id).map(i => <span className="flag" key={i.id}>{i.text}</span>)}
             <span className={d.member?.id === me.id ? 'me' : ''}>{who(d, me)}</span>
             <small>{last ? `Zuletzt befüllt am ${short(last.at)}` : 'Noch nicht befüllt'}{f.emptyAt && f.light !== 'red' ? `, leer etwa am ${short(f.emptyAt)}` : ''}</small></span>
         </button></li>; })}</ul>
-      {!shown.length && !!rows.length && <p className="empty">{filter === 'mine' ? 'Dir ist gerade keine Tonne zugeordnet.' : 'Keine Tonne ist fällig.'}</p>}
+      {!shown.length && !!rows.length && <p className="empty">{filter === 'mine' ? 'Dir ist gerade keine Tonne zugeordnet.' : filter === 'todo' ? 'An keiner Tonne gibt es Handlungsbedarf.' : 'Keine Tonne ist fällig.'}</p>}
       {!rows.length && <p className="empty">Lege die erste Tonne an, am besten direkt vor Ort. Dann übernimmt die App den Standort.</p>}
       <button className={rows.length ? 'second' : 'main'} onClick={() => go({ p: 'new' })}>Tonne anlegen</button>
     </main></>);
@@ -172,6 +192,8 @@ function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }
   const claim = activeClaim(b, data.claims, data.entries, now), mine = claim?.memberId === me.id;
   const name = (id: string) => data.members.find(m => m.id === id)?.name ?? 'Unbekannt';
   const list = entriesOf(b.id, data.entries).reverse(), moves = data.moves.filter(m => m.barrelId === b.id).sort((x, y) => +y.at - +x.at);
+  const mineIssues = data.issues.filter(i => i.barrelId === b.id).sort((x, y) => +y.at - +x.at), open = mineIssues.filter(isOpen), done = mineIssues.filter(i => i.doneBy);
+  const issue = (i: Issue, x: Record<string, unknown>, ok: string) => save([{ type: 'update', col: 'issues', id: i.id, data: x }], ok);
   const take = (key: string) => {
     const old = data.claims.find(c => c.id === b.id), filled = old && fillSince(b.id, data.entries, old.createdAt);
     save([{ type: 'set', col: 'claims', id: b.id, data: { memberId: me.id, until: endOfDay(key), createdAt: new Date(), replacesEntry: filled?.id ?? null } }], 'Eingetragen. Alle sehen, dass du hinfährst.');
@@ -186,18 +208,27 @@ function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }
           <p className="big">{f.levelNow === null ? 'Noch kein Füllstand' : f.levelNow < 1 ? 'Wahrscheinlich leer' : `Etwa ${Math.round(f.levelNow)} % voll`}</p>
           <p>{b.liters} Liter, Ziel {b.targetPct} %</p>
           {f.levelNow !== null && <p>{f.learned >= 2 ? `Geschätzt aus ${f.learned} Messungen` : 'Noch wenig Daten, vorsichtig geschätzt'}</p>}</div></section>
+      {open.map(i => <section className="issue" key={i.id}><h2>{i.text}</h2>
+        <small>Gemeldet von {name(i.memberId)}, {long(i.at)}{i.pending ? ', wird noch übertragen' : ''}</small>
+        <p>{i.takenBy ? i.takenBy === me.id ? 'Du kümmerst dich darum' : `${name(i.takenBy)} kümmert sich darum` : 'Noch kümmert sich niemand'}</p>
+        <div className="pair">{i.takenBy === me.id ? <button className="second" onClick={() => issue(i, { takenBy: null }, 'Wieder freigegeben.')}>Doch nicht</button>
+          : <button className="second" disabled={!!i.takenBy} onClick={() => issue(i, { takenBy: me.id }, 'Eingetragen. Alle sehen, dass du dich kümmerst.')}>Ich mache das</button>}
+          <button className="second" onClick={() => issue(i, { doneBy: me.id, doneAt: new Date() }, 'Als erledigt markiert.')}>Erledigt</button></div></section>)}
       <p className="duty">{who(d, me)}{d.why !== 'owner' && <small>Stammjäger ist {name(b.ownerId)}</small>}</p>
       <button className="main" onClick={() => go({ p: 'fill', id: b.id })}>Befüllen</button>
       <div className="pair">
         {mine ? <button className="second" onClick={() => save([{ type: 'delete', col: 'claims', id: b.id }], 'Ausgetragen. Der Stammjäger ist wieder zuständig.')}>Doch nicht</button>
           : <button className="second" disabled={!!claim} onClick={() => setSheet('claim')}>Ich fahre hin</button>}
         <button className="second" onClick={() => go({ p: 'level', id: b.id })}>Füllstand melden</button></div>
+      <button className="second" onClick={() => go({ p: 'issue', id: b.id })}>Handlungsbedarf melden</button>
       <h2>Verlauf</h2>
       <ul className="log">{list.map(e => <li key={e.id}><div><strong>{e.kind === 'fill' ? `Befüllt von ${e.before} auf ${e.after} %` : `Füllstand ${e.before} %`}</strong>
         <small>{long(e.at)}, {name(e.memberId)}{e.kg !== null ? `, ${num(e.kg)} kg ${data.config.feeds.find(x => x.id === e.feedId)?.name ?? ''}` : ''}{e.pending ? ', wird noch übertragen' : ''}</small>
         {e.note && <p>{e.note}</p>}</div>
         {(e.memberId === me.id || admin) && <button className="plain" onClick={() => setSheet(e)}>Löschen</button>}</li>)}
         {!list.length && <li>Noch keine Einträge.</li>}</ul>
+      {!!done.length && <><h2>Erledigter Handlungsbedarf</h2><ul className="log">{done.map(i => <li key={i.id}><div><strong>{i.text}</strong>
+        <small>Erledigt von {name(i.doneBy!)}{i.doneAt && `, ${long(i.doneAt)}`}</small></div><button className="plain" onClick={() => issue(i, { doneBy: null, doneAt: null }, 'Wieder offen.')}>Wieder öffnen</button></li>)}</ul></>}
       <h2>Standort</h2>
       <p>{b.location ? `${b.location.lat.toFixed(5)}, ${b.location.lng.toFixed(5)}` : 'Noch nicht gesetzt.'}</p>
       {moves.map(m => <p key={m.id}><small>Versetzt am {long(m.at)} von {name(m.memberId)}{m.from && `, vorher ${m.from.lat.toFixed(5)}, ${m.from.lng.toFixed(5)}`}</small></p>)}
@@ -214,17 +245,31 @@ function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }
   </>);
 }
 
+const issueOp = (barrelId: string, memberId: string, text: string): Op => ({ type: 'set', col: 'issues', id: newId(), data: { barrelId, memberId, at: new Date(), text, takenBy: null, doneBy: null, doneAt: null } });
+const NoteField = ({ note, setNote, todo, setTodo }: { note: string; setNote: (s: string) => void; todo: boolean; setTodo: (b: boolean) => void }) => <>
+  <label>Notiz (freiwillig)<textarea rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></label>
+  {note.trim() && <label className="check"><input type="checkbox" checked={todo} onChange={e => setTodo(e.target.checked)} />Handlungsbedarf, alle informieren</label>}</>;
+
+function Report({ b, me, back, save }: Ctx & { b: Barrel }) {
+  const [text, setText] = useState('');
+  return (<><Head title={`Handlungsbedarf ${b.name}`} back={back} /><main>
+    <p>Alle Jäger werden informiert. Der Punkt bleibt offen, bis ihn jemand erledigt.</p>
+    <div className="chips">{['Tonne defekt', 'Tonne umgekippt', 'Wildschaden', 'Futter verdorben'].map(t => <button key={t} aria-pressed={text === t} onClick={() => setText(t)}>{t}</button>)}</div>
+    <label>Was ist zu tun?<textarea rows={3} maxLength={500} value={text} onChange={e => setText(e.target.value)} /></label>
+    <button className="main" disabled={!text.trim()} onClick={() => { save([issueOp(b.id, me.id, text.trim())], 'Handlungsbedarf gemeldet.'); back(); }}>Handlungsbedarf melden</button></main></>);
+}
+
 function Fill({ b, data, me, back, save }: Ctx & { b: Barrel }) {
   const feeds = data.config.feeds, prev = [...entriesOf(b.id, data.entries)].reverse().find(e => e.kind === 'fill' && feeds.some(f => f.id === e.feedId))
     ?? [...data.entries].filter(e => e.kind === 'fill' && !e.voidedBy && feeds.some(f => f.id === e.feedId)).sort((x, y) => +y.at - +x.at)[0];
   const [before, setBefore] = useState<number | null>(null), [after, setAfter] = useState(b.targetPct);
-  const [feedId, setFeed] = useState(prev?.feedId ?? feeds[0].id), [kgText, setKg] = useState<string | null>(null), [note, setNote] = useState('');
+  const [feedId, setFeed] = useState(prev?.feedId ?? feeds[0].id), [kgText, setKg] = useState<string | null>(null), [note, setNote] = useState(''), [todo, setTodo] = useState(false);
   const auto = kgFor(b.liters, before ?? 0, after, feeds.find(f => f.id === feedId)?.kgPerLiter ?? .75);
   const kg = kgText === null ? auto : parseNum(kgText);
   const problem = before === null ? 'Stelle zuerst ein, wie voll die Tonne war.' : after <= before ? 'Nach dem Befüllen muss mehr drin sein als vorher.' : kg === null || kg <= 0 || kg > 5000 ? 'Prüfe die Menge in kg.' : '';
   const submit = () => {
     if (problem) return;
-    save([{ type: 'set', col: 'entries', id: newId(), data: { barrelId: b.id, memberId: me.id, at: new Date(), kind: 'fill', before, after, feedId, kg, note: note.trim(), voidedBy: null } }], `${b.name}: Befüllung gespeichert.`);
+    save([{ type: 'set', col: 'entries', id: newId(), data: { barrelId: b.id, memberId: me.id, at: new Date(), kind: 'fill', before, after, feedId, kg, note: note.trim(), voidedBy: null } }, ...(todo && note.trim() ? [issueOp(b.id, me.id, note.trim())] : [])], `${b.name}: Befüllung gespeichert.`);
     back();
   };
   return (<><Head title={`${b.name} befüllen`} back={back} /><main>
@@ -232,18 +277,18 @@ function Fill({ b, data, me, back, save }: Ctx & { b: Barrel }) {
     <Slider label="So voll ist sie jetzt" value={after} onChange={setAfter} liters={b.liters} target={b.targetPct} />
     <div className="pair"><label>Futter<select value={feedId} onChange={e => setFeed(e.target.value)}>{feeds.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
       <label>Menge in kg<input inputMode="decimal" value={kgText ?? (before === null ? '' : num(auto))} placeholder="wird berechnet" onChange={e => setKg(e.target.value || null)} /></label></div>
-    <label>Notiz (freiwillig)<textarea rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></label>
+    <NoteField {...{ note, setNote, todo, setTodo }} />
     <div className="dock">{problem && <p className="hint">{problem}</p>}<button className="main" disabled={!!problem} onClick={submit}>Befüllung speichern</button></div>
   </main></>);
 }
 
 function Level({ b, me, back, save }: Ctx & { b: Barrel }) {
-  const [v, setV] = useState<number | null>(null), [note, setNote] = useState('');
+  const [v, setV] = useState<number | null>(null), [note, setNote] = useState(''), [todo, setTodo] = useState(false);
   return (<><Head title={`Füllstand ${b.name}`} back={back} /><main>
     <Slider label="So voll ist sie gerade" value={v} onChange={setV} liters={b.liters} hint="Jede Meldung hilft der App, besser zu schätzen, wie lange eine Füllung reicht." />
-    <label>Notiz (freiwillig)<textarea rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></label>
+    <NoteField {...{ note, setNote, todo, setTodo }} />
     <button className="main" disabled={v === null} onClick={() => {
-      save([{ type: 'set', col: 'entries', id: newId(), data: { barrelId: b.id, memberId: me.id, at: new Date(), kind: 'level', before: v, after: null, feedId: null, kg: null, note: note.trim(), voidedBy: null } }], `${b.name}: Füllstand gespeichert.`);
+      save([{ type: 'set', col: 'entries', id: newId(), data: { barrelId: b.id, memberId: me.id, at: new Date(), kind: 'level', before: v, after: null, feedId: null, kg: null, note: note.trim(), voidedBy: null } }, ...(todo && note.trim() ? [issueOp(b.id, me.id, note.trim())] : [])], `${b.name}: Füllstand gespeichert.`);
       back();
     }}>Füllstand speichern</button></main></>);
 }
@@ -282,13 +327,32 @@ function Edit({ b, data, me, admin, back, save }: Ctx & { b?: Barrel }) {
   </main></>);
 }
 
-function More({ data, me, admin, now, go, save, toast, logout }: Ctx) {
+function PushBox({ backend, push, setPush, toast, admin, oldRules }: Pick<Ctx, 'backend' | 'push' | 'setPush' | 'toast' | 'admin' | 'oldRules'>) {
+  const [busy, setBusy] = useState(false);
+  const run = (work: () => Promise<void>, ok: string) => { setBusy(true); work().then(() => toast(ok), e => toast((e as Error).message)).finally(() => { setBusy(false); backend.pushState().then(setPush); }); };
+  const text: Record<PushState, string> = {
+    soon: 'Push-Nachrichten werden gerade eingerichtet und kommen in Kürze.',
+    install: 'Auf dem iPhone geht Push nur in der installierten App. Tippe in Safari auf „Teilen“, dann auf „Zum Home-Bildschirm“, und öffne die App von dort.',
+    unsupported: 'Dieser Browser kann keine Push-Nachrichten empfangen.',
+    denied: 'Mitteilungen sind für diese App gesperrt. Erlaube sie in den Einstellungen des Handys und öffne die App neu.',
+    off: 'Du bekommst eine Nachricht, wenn Tonnen fällig sind oder jemand Handlungsbedarf meldet. Nachts bleibt es ruhig.',
+    on: 'Auf diesem Handy eingeschaltet. Fällige Tonnen kommen morgens, Handlungsbedarf sofort, nachts bleibt es ruhig.',
+  };
+  return <><h2>Push-Nachrichten</h2>
+    {admin && oldRules && <p className="err">Die Zugriffsregeln in Firebase sind veraltet. Handlungsbedarf und Push funktionieren erst, wenn du sie aktualisiert hast.</p>}
+    <p>{text[push]}</p>
+    {push === 'off' && <button className="main" disabled={busy} onClick={() => run(() => backend.pushOn(), 'Eingeschaltet. Gleich kommt eine Testnachricht.')}>{busy ? 'Einen Moment' : 'Push einschalten'}</button>}
+    {push === 'on' && <div className="pair"><button className="second" disabled={busy} onClick={() => run(() => backend.pushTest(), 'Testnachricht ist unterwegs.')}>Testnachricht</button><button className="second" disabled={busy} onClick={() => run(() => backend.pushOff(), 'Push ausgeschaltet.')}>Ausschalten</button></div>}</>;
+}
+
+function More({ data, me, admin, now, go, save, toast, logout, backend, push, setPush, oldRules }: Ctx) {
   const today = dayKey(now), a = me.absence && me.absence.until >= today ? me.absence : null, others = data.members.filter(m => m.active && m.id !== me.id);
   const [from, setFrom] = useState(a?.from ?? today), [until, setUntil] = useState(a?.until ?? ''), [sub, setSub] = useState(a?.substituteId ?? ''), [ask, setAsk] = useState(false);
   const retired = data.barrels.filter(b => !b.active);
   const set = (absence: Member['absence'], t: string) => save([{ type: 'update', col: 'members', id: me.id, data: { absence } }], t);
   const german = (k: string) => k.split('-').reverse().join('.');
   return (<><Head title={me.name}><p>{admin ? 'Admin' : 'Jäger'}</p></Head><main>
+    <PushBox {...{ backend, push, setPush, toast, admin, oldRules }} />
     <h2>Abwesenheit</h2>
     {a ? <><p>Vom {german(a.from)} bis {german(a.until)} vertritt dich {data.members.find(m => m.id === a.substituteId)?.name}.</p>
       <button className="second" onClick={() => set(null, 'Abwesenheit beendet.')}>Abwesenheit beenden</button></>
@@ -299,7 +363,7 @@ function More({ data, me, admin, now, go, save, toast, logout }: Ctx) {
       <button className="second" disabled={!from || !until || !sub} onClick={() => until < from || until < today ? toast('Das Ende liegt vor dem Beginn oder in der Vergangenheit.') : set({ from, until, substituteId: sub }, 'Vertretung eingetragen.')}>Vertretung eintragen</button></>}
     {admin && <><h2>Verwaltung</h2><button className="second" onClick={() => go({ p: 'hunters' })}>Jäger und Einladungen</button><button className="second" onClick={() => go({ p: 'settings' })}>Futterarten und Zeiten</button></>}
     {!!retired.length && <><h2>Stillgelegte Tonnen</h2><ul className="log">{retired.map(b => <li key={b.id}><strong>{b.name}</strong><button className="plain" onClick={() => go({ p: 'edit', id: b.id })}>Ansehen</button></li>)}</ul></>}
-    {data.barrels.some(b => b.location) && <p className="hint">Karte, Push-Nachrichten, Mischrechner und Futterlager folgen in den nächsten Schritten.</p>}
+    {data.barrels.some(b => b.location) && <p className="hint">Karte, Mischrechner und Futterlager folgen in den nächsten Schritten.</p>}
     <h2>Konto</h2><button className="second" onClick={() => setAsk(true)}>Abmelden</button>
     {ask && <Sheet title="Abmelden?" onClose={() => setAsk(false)}><p>Zum Anmelden brauchst du wieder deine E-Mail und dein Passwort.</p><button className="main" onClick={() => { setAsk(false); logout(); }}>Abmelden</button></Sheet>}
   </main></>);

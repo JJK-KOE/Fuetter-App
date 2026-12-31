@@ -1,4 +1,4 @@
-import { defaultConfig, type Backend, type Data, type Entry } from './types';
+import { defaultConfig, type Backend, type Data, type Entry, type PushState } from './types';
 
 /** Beispieldaten im Arbeitsspeicher, für die Vorschau ohne Firebase */
 export function demoBackend(): Backend {
@@ -9,14 +9,15 @@ export function demoBackend(): Backend {
     ({ id: 'b' + i, name, liters, targetPct, ownerId: 'm' + owner, active: true, location: { lat: 53.96 + i / 300, lng: 12.7 + i / 250, accuracy: 6 }, createdBy: 'm0', createdAt: ago(90) });
   const barrels = [b(1, 'Alte Eiche', 30, 75, 0), b(2, 'Feldrand Nord', 120, 40, 1), b(3, 'Am Graben', 60, 60, 2), b(4, 'Remise', 30, 75, 3),
     b(5, 'Schilfkante', 120, 35, 4), b(6, 'Hohlweg', 60, 60, 0), b(7, 'Kiefernschonung', 30, 75, 1)];
-  let n = 0;
+  let push: PushState = 'off', n = 0;
   const fill = (i: number, d: number, before: number, after: number, m: number, note = ''): Entry => ({ id: 'e' + n++, barrelId: 'b' + i, memberId: 'm' + m, at: ago(d), kind: 'fill', before, after,
     feedId: 'mais', kg: Math.round((after - before) * barrels[i - 1].liters * .075) / 10, note, voidedBy: null });
   const data: Data = {
     config: structuredClone(defaultConfig), members, barrels, moves: [],
+    issues: [{ id: 'i1', barrelId: 'b3', memberId: 'm0', at: ago(1), text: 'Deckel klemmt, geht nur mit Werkzeug auf', takenBy: null, doneBy: null, doneAt: null }],
     claims: [{ id: 'b2', memberId: 'm2', until: new Date(new Date().setHours(23, 59, 59, 0) + 86_400_000), createdAt: ago(.1), replacesEntry: null }],
     entries: [fill(1, 24, 10, 75, 0), fill(1, 16, 20, 75, 0), fill(1, 8.5, 15, 75, 3), fill(2, 22, 5, 40, 1), fill(2, 13, 10, 40, 1), fill(2, 5, 10, 40, 1),
-      fill(3, 21, 10, 60, 2), fill(3, 11, 15, 60, 2), fill(3, 1, 15, 60, 0, 'Deckel klemmt etwas'), fill(4, 38, 0, 75, 3), fill(5, 18, 5, 35, 4), fill(5, 3, 10, 35, 4), fill(6, 4, 20, 60, 0)],
+      fill(3, 21, 10, 60, 2), fill(3, 11, 15, 60, 2), fill(3, 1, 15, 60, 0), fill(4, 38, 0, 75, 3), fill(5, 18, 5, 35, 4), fill(5, 3, 10, 35, 4), fill(6, 4, 20, 60, 0)],
   };
   let emit = () => {};
   return {
@@ -32,5 +33,6 @@ export function demoBackend(): Backend {
       emit();
     },
     async setup() {}, async register() {}, async redeem() {}, async login() {}, async resetPassword() {}, async logout() {},
+    async pushState() { return push; }, async pushOn() { push = 'on'; }, async pushOff() { push = 'off'; }, async pushTest() {},
   };
 }

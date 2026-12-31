@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword, getAuth, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type Auth,
 } from 'firebase/auth';
@@ -7,6 +7,7 @@ import {
   query, terminate, Timestamp, where, writeBatch, type Firestore,
 } from 'firebase/firestore';
 import { firebaseConfig } from './firebase-config';
+import { dropToken, fetchToken, pushState, savedToken } from './push';
 import { defaultConfig, newId, type Backend, type Data, type Op, type State } from './types';
 
 const plain = (v: unknown): unknown =>
@@ -29,7 +30,7 @@ const authText = (code?: string) => ({
 }[code ?? ''] ?? 'Das hat nicht geklappt. Versuch es noch einmal.');
 
 export function firebaseBackend(): Backend {
-  let db: Firestore, auth: Auth, uid = '', joining = false, emit: (s: State) => void = () => {};
+  let app: FirebaseApp, me = '', oldRules = false, db: Firestore, auth: Auth, uid = '', joining = false, emit: (s: State) => void = () => {};
   const batchOf = (ops: Op[]) => {
     const b = writeBatch(db);
     for (const o of ops) {
@@ -45,10 +46,12 @@ export function firebaseBackend(): Backend {
   function listen(meId: string) {
     if (running) return;
     running = true;
+    me = meId;
+    setTimeout(() => renewToken().catch(() => {}), 4000);
     const part: Partial<Data> = {};
     const push = () => {
-      if (part.members && part.barrels && part.entries && part.claims && part.moves && part.config)
-        emit({ phase: 'ready', meId, data: { ...part } as Data });
+      if (part.members && part.barrels && part.entries && part.claims && part.moves && part.issues && part.config)
+        emit({ phase: 'ready', meId, data: { ...part } as Data, oldRules });
     };
     const fail = (e: { code?: string }) =>
       emit(e.code === 'permission-denied' ? { phase: 'blocked' } : { phase: 'error', message: 'Die Daten konnten nicht geladen werden. Bitte lade die App neu.' });
@@ -62,6 +65,11 @@ export function firebaseBackend(): Backend {
         push();
       }, fail);
     }
+    // Fehlen die neuen Regeln noch, läuft der Rest der App normal weiter
+    onSnapshot(collection(db, 'issues'), { includeMetadataChanges: true }, s => {
+      part.issues = s.docs.map(d => ({ ...(plain(d.data()) as object), id: d.id, pending: d.metadata.hasPendingWrites })) as Data['issues'];
+      push();
+    }, () => { oldRules = true; part.issues = []; push(); });
     onSnapshot(doc(db, 'config', 'app'), s => {
       if (s.exists()) { part.config = { ...defaultConfig, ...(plain(s.data()) as object) }; push(); }
     }, fail);
@@ -115,10 +123,20 @@ export function firebaseBackend(): Backend {
     catch (e) { joining = false; if (auth.currentUser) askSetup(after); throw e; }
   }
 
+  const saveToken = (token: string, test: boolean) =>
+    batchOf([{ type: 'set', col: 'pushTokens', id: token, data: { memberId: me, at: new Date(), testAt: test ? new Date() : null } }]);
+  /** Geräteadressen können sich ändern, deshalb bei jedem Start abgleichen */
+  async function renewToken() {
+    const old = savedToken();
+    if (!old || !navigator.onLine || await pushState() !== 'on') return;
+    const token = await fetchToken(app);
+    if (token !== old) { await saveToken(token, false); await batchOf([{ type: 'delete', col: 'pushTokens', id: old }]).catch(() => {}); }
+  }
+
   return {
     start(onState) {
       emit = onState;
-      const app = initializeApp(firebaseConfig);
+      app = initializeApp(firebaseConfig);
       db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
       auth = getAuth(app);
       auth.languageCode = 'de';
@@ -156,7 +174,22 @@ export function firebaseBackend(): Backend {
         if (code !== 'auth/user-not-found') throw new Error(authText(code));
       }
     },
+    pushState,
+    async pushOn() {
+      let token;
+      try { token = await fetchToken(app); }
+      catch (e) { throw (e as { code?: string }).code ? new Error('Push ließ sich nicht einschalten. Prüfe die Verbindung und versuch es noch einmal.') : e; }
+      await saveToken(token, true).catch(async () => { await dropToken(app); throw new Error('Push ließ sich nicht einschalten. Der Admin muss zuerst die Zugriffsregeln in Firebase aktualisieren.'); });
+    },
+    async pushOff() {
+      const t = savedToken();
+      if (t) await batchOf([{ type: 'delete', col: 'pushTokens', id: t }]).catch(() => {});
+      await dropToken(app);
+    },
+    async pushTest() { const t = savedToken(); if (t) await saveToken(t, true); },
     async logout() {
+      const t = savedToken();
+      if (t) { await batchOf([{ type: 'delete', col: 'pushTokens', id: t }]).catch(() => {}); await dropToken(app); }
       await signOut(auth);
       // Tonnen und Standorte auch vom Gerät entfernen
       try { await terminate(db); await clearIndexedDbPersistence(db); } catch { /* noch in einem anderen Tab offen */ }

@@ -21,7 +21,7 @@ button:disabled{opacity:.5;cursor:default}
 nav{position:fixed;inset:auto 0 0;display:flex;background:var(--bg);border-top:2px solid var(--line);padding-bottom:env(safe-area-inset-bottom);justify-content:center}
 nav button{flex:0 1 320px;min-height:62px;border:0;background:none;font-weight:600;font-size:18px;color:var(--dim);border-top:5px solid transparent;margin-top:-2px}
 nav [aria-current=true]{color:var(--act);border-color:var(--act)}
-.seg{display:flex;gap:6px;margin-bottom:6px}.seg button,.presets button{flex:1;border:2px solid var(--line);background:none;border-radius:10px;font-weight:600;padding:6px 4px;white-space:nowrap}
+.seg{display:flex;gap:6px;margin-bottom:6px}.presets button{padding-inline:6px!important}.seg button,.presets button{flex:1 1 auto;border:2px solid var(--line);background:none;border-radius:10px;font-weight:600;padding:6px 2px;white-space:nowrap;font-size:16px}
 .seg [aria-pressed=true],.presets [aria-pressed=true]{background:var(--act);border-color:var(--act);color:var(--on-act)}
 ul{list-style:none;margin:0;padding:0}
 .rows li{border-bottom:1px solid var(--line)}.rows button{display:flex;gap:16px;align-items:center;width:100%;text-align:start;background:none;border:0;padding:16px 0}
@@ -29,6 +29,10 @@ ul{list-style:none;margin:0;padding:0}
 .status{display:inline-block;border-radius:6px;padding:3px 10px;font-weight:700;font-size:17px;color:#fff}
 .red{background:#b81414}.yellow{background:#ffd43b;color:#1f1a00}.green{background:#17713a}
 .drum{flex:none}.d-body{fill:#2467b8}.d-lid{fill:light-dark(#0b1a30,#050c17);stroke:light-dark(#0b1a30,#8fa6c9)}.d-in{fill:#0f2f5c}.d-feed{fill:var(--corn)}.d-mark{stroke:#fff;stroke-width:3}.d-q{fill:#fff;font-size:30px;font-weight:700}
+.flag{font-weight:600;border:2px solid var(--ink);border-radius:6px;padding:2px 8px;overflow-wrap:anywhere}
+aside{background:var(--soft);margin:-18px -18px 18px;padding:16px 18px 8px}aside p{margin:0}
+.issue{border:2px solid var(--ink);border-radius:12px;padding:14px;margin-top:18px}.issue h2{margin:0 0 4px;overflow-wrap:anywhere}.issue p{margin:8px 0 12px;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips button{border:2px solid var(--line);background:none;border-radius:10px;font-weight:600;padding:6px 14px}.chips [aria-pressed=true]{background:var(--act);border-color:var(--act);color:var(--on-act)}
 .empty{padding:28px 0;font-size:19px}
 .now{display:flex;gap:22px;align-items:center}.now p{margin:4px 0 0;color:var(--dim)}.now .big{color:var(--ink);font-size:26px;line-height:1.15;font-weight:700;margin-top:10px}
 .duty{background:var(--soft);margin:18px -18px 4px;padding:14px 18px;font-size:20px;font-weight:600}.duty small{font-weight:400}
