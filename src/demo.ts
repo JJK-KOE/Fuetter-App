@@ -34,6 +34,11 @@ export function demoBackend(): Backend {
       emit();
     },
     async setup() {}, async register() {}, async redeem() {}, async login() {}, async resetPassword() {}, async logout() {},
+    async deleteBarrel(id) {
+      data.barrels = data.barrels.filter(b => b.id !== id); data.claims = data.claims.filter(c => c.id !== id);
+      data.entries = data.entries.filter(e => e.barrelId !== id); data.issues = data.issues.filter(i => i.barrelId !== id); data.moves = data.moves.filter(m => m.barrelId !== id);
+      emit();
+    },
     async pushState() { return push; }, async pushOn() { push = 'on'; }, async pushOff() { push = 'off'; }, async pushTest() {},
   };
 }

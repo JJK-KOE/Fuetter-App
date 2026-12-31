@@ -50,6 +50,8 @@ export interface Backend {
   login(email: string, password: string): Promise<void>;
   resetPassword(email: string): Promise<void>;
   logout(): Promise<void>;
+  /** Löscht eine stillgelegte Tonne mit allen Einträgen, auch ältere als geladen. Braucht Netz. */
+  deleteBarrel(id: string): Promise<void>;
   pushState(): Promise<PushState>;
   pushOn(): Promise<void>;
   pushOff(): Promise<void>;

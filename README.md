@@ -2,7 +2,7 @@
 
 Web-App fürs Smartphone, mit der die Jäger im Revier ihre Futtertonnen gemeinsam verwalten.
 
-**Stand: Teil 3.** Anmeldung mit E-Mail und Passwort (Zugang nur mit Einladungscode), Tonnen anlegen und versetzen, Übersicht mit lernender Ampel, Befüllung, Übernahme und Vertretung. Dazu Handlungsbedarf und Push-Nachrichten. Karte mit Luftbild (Geobasis NRW) und Straßenkarte (basemap.de), Futterplan, Mischrechner und Futterlager. Es folgt die Auswertung.
+**Stand: Teil 4.** Anmeldung mit E-Mail und Passwort (Zugang nur mit Einladungscode), Tonnen anlegen und versetzen, Übersicht mit lernender Ampel, Befüllung, Übernahme und Vertretung. Dazu Handlungsbedarf und Push-Nachrichten. Karte mit Luftbild (Geobasis NRW) und Straßenkarte (basemap.de), Futterplan, Mischrechner, Futterlager und Auswertung mit Excel-Export.
 
 - **Website:** GitHub Pages, geht bei jeder Änderung auf `main` automatisch online
 - **Daten und Anmeldung:** Firebase-Projekt `futter-app-47c26` (Firestore in Frankfurt, Authentication mit E-Mail/Passwort)
@@ -49,6 +49,7 @@ Der Web-Push-Schlüssel steht in `src/firebase-config.ts`. Solange er leer ist, 
 | `src/firebase-config.ts` | Kennung des Firebase-Projekts (öffentlich) |
 | `.github/workflows/pages.yml` | Prüfen, bauen, veröffentlichen |
 | `src/feed.ts`, `src/FeedPage.tsx` | Futterplan, Mischungen, Lager |
+| `src/stats.ts`, `src/StatsPage.tsx`, `src/excel.ts` | Auswertung und Excel-Datei |
 | `src/map.tsx` | Karte |
 | `src/notify.ts` | Wer wann welche Push-Nachricht bekommt |
 | `src/demo.ts` | Beispieldaten der Vorschau |

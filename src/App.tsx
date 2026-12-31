@@ -4,12 +4,13 @@ import { newId, type Backend, type Barrel, type Config, type Data, type Entry, t
 import { isQuiet } from './notify';
 import { density, feedName, partsFor, suggest } from './feed';
 import { FeedPage, FeedPlan } from './FeedPage';
+import { StatsPage } from './StatsPage';
 import { RevierMap, type Pin } from './map';
 import { Head, Drum, Sheet, Slider, Status } from './ui';
 
-export type Page = { p: 'list' } | { p: 'map' } | { p: 'feed' } | { p: 'plan' } | { p: 'more' } | { p: 'barrel' | 'fill' | 'level' | 'edit' | 'issue'; id: string } | { p: 'new' } | { p: 'hunters' } | { p: 'settings' };
+export type Page = { p: 'list' } | { p: 'map' } | { p: 'feed' } | { p: 'plan' } | { p: 'stats' } | { p: 'more' } | { p: 'barrel' | 'fill' | 'level' | 'edit' | 'issue'; id: string } | { p: 'new' } | { p: 'hunters' } | { p: 'settings' };
 export type Row = { b: Barrel; f: Forecast; d: Duty };
-export type Ctx = { data: Data; me: Member; admin: boolean; now: Date; rows: Row[]; go: (p: Page) => void; back: () => void; save: (ops: Op[], msg: string) => void; toast: (s: string) => void; logout: () => void; backend: Backend; oldRules: boolean; push: PushState; setPush: (p: PushState) => void };
+export type Ctx = { data: Data; me: Member; admin: boolean; now: Date; rows: Row[]; go: (p: Page) => void; back: () => void; save: (ops: Op[], msg: string) => void; toast: (s: string) => void; logout: () => void; backend: Backend; oldRules: boolean; demo: boolean; push: PushState; setPush: (p: PushState) => void };
 
 const short = (d: Date) => d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
 const long = (d: Date) => d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ', ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -125,7 +126,7 @@ function Main({ backend, demo, data, meId, oldRules }: { backend: Backend; demo:
     if (demo) return toast('In der Vorschau gibt es keine Anmeldung.');
     backend.logout().catch(() => toast('Abmelden hat nicht geklappt. Versuch es noch einmal.'));
   };
-  const ctx: Ctx = { data, me, admin: me.role === 'admin', now, rows, go, back, save, toast, logout, backend, oldRules, push, setPush };
+  const ctx: Ctx = { data, me, admin: me.role === 'admin', now, rows, go, back, save, toast, logout, backend, oldRules, demo, push, setPush };
   const tabs = [['list', 'Tonnen'], ['map', 'Karte'], ['feed', 'Futter'], ['more', 'Mehr']] as const, top = tabs.some(t => t[0] === page.p);
   return (
     <div className="app">
@@ -135,6 +136,8 @@ function Main({ backend, demo, data, meId, oldRules }: { backend: Backend; demo:
       {page.p === 'map' && <MapPage {...ctx} />}
       {page.p === 'feed' && <FeedPage {...ctx} />}
       {page.p === 'plan' && ctx.admin && <FeedPlan {...ctx} />}
+      {page.p === 'stats' && <StatsPage {...ctx} />}
+      {'id' in page && !barrel && <><Head title="Tonne gelöscht" /><main><p className="empty">Diese Tonne gibt es nicht mehr.</p><button className="main" onClick={() => tab({ p: 'list' })}>Zu allen Tonnen</button></main></>}
       {page.p === 'more' && <More {...ctx} />}
       {page.p === 'barrel' && barrel && <Detail {...ctx} b={barrel} />}
       {page.p === 'fill' && barrel && <Fill key={barrel.id} {...ctx} b={barrel} />}
@@ -307,9 +310,9 @@ function Level({ b, me, back, save }: Ctx & { b: Barrel }) {
     }}>Füllstand speichern</button></main></>);
 }
 
-function Edit({ b, data, me, admin, rows, back, save }: Ctx & { b?: Barrel }) {
+function Edit({ b, data, me, admin, rows, back, save, backend, toast }: Ctx & { b?: Barrel }) {
   const [name, setName] = useState(b?.name ?? ''), [liters, setLiters] = useState(b ? num(b.liters) : ''), [target, setTarget] = useState(b?.targetPct ?? 75);
-  const [owner, setOwner] = useState(b?.ownerId ?? me.id), [loc, setLoc] = useState<Loc | null>(b?.location ?? null), [gps, setGps] = useState(''), [ask, setAsk] = useState(false), [onMap, setOnMap] = useState(false);
+  const [owner, setOwner] = useState(b?.ownerId ?? me.id), [loc, setLoc] = useState<Loc | null>(b?.location ?? null), [gps, setGps] = useState(''), [ask, setAsk] = useState(false), [kill, setKill] = useState<string | null>(null), [busy, setBusy] = useState(false), [onMap, setOnMap] = useState(false);
   const l = parseNum(liters), ok = name.trim() && l && l > 0 && l <= 5000;
   const locate = () => {
     if (!navigator.geolocation) return setGps('Dieses Gerät kann den Standort nicht bestimmen.');
@@ -337,8 +340,13 @@ function Edit({ b, data, me, admin, rows, back, save }: Ctx & { b?: Barrel }) {
         : <button type="button" className="second" onClick={() => setOnMap(true)}>Auf der Karte setzen</button>}</fieldset>
     <button className="main" disabled={!ok} onClick={submit}>{b ? 'Tonne speichern' : 'Tonne anlegen'}</button>
     {b && admin && <button className="plain" onClick={() => setAsk(true)}>{b.active ? 'Tonne stilllegen' : 'Tonne wieder in Betrieb nehmen'}</button>}
+    {b && admin && !b.active && <button className="plain danger" onClick={() => setKill('')}>Tonne endgültig löschen</button>}
+    {kill !== null && b && <Sheet title={`${b.name} endgültig löschen?`} onClose={() => { if (!busy) setKill(null); }}>
+      <p>Die Tonne verschwindet mit allen Befüllungen, Füllständen, Standorten und Meldungen, auch aus Auswertung und Lagerberechnung. <strong>Das lässt sich nicht rückgängig machen.</strong></p>
+      <label>Tippe zur Bestätigung den Namen der Tonne ein<input value={kill} autoComplete="off" placeholder={b.name} onChange={e => setKill(e.target.value)} /></label>
+      <button className="main dangerous" disabled={busy || kill.trim().toLowerCase() !== b.name.trim().toLowerCase()} onClick={() => { setBusy(true); backend.deleteBarrel(b.id).then(() => toast(`${b.name} wurde endgültig gelöscht.`), e => { toast((e as Error).message); setKill(null); setBusy(false); }); }}>{busy ? 'Wird gelöscht' : 'Endgültig löschen'}</button></Sheet>}
     {ask && b && <Sheet title={b.active ? `${b.name} stilllegen?` : `${b.name} wieder nutzen?`} onClose={() => setAsk(false)}>
-      <p>{b.active ? 'Sie verschwindet aus der Liste. Alle Einträge bleiben erhalten.' : 'Sie erscheint wieder in der Liste.'}</p>
+      <p>{b.active ? 'Sie verschwindet aus Liste und Karte. Alle Einträge bleiben erhalten. Danach kannst du sie auch endgültig löschen.' : 'Sie erscheint wieder in der Liste.'}</p>
       <button className="main" onClick={() => { save([{ type: 'update', col: 'barrels', id: b.id, data: { active: !b.active } }], b.active ? 'Tonne stillgelegt.' : 'Tonne ist wieder in Betrieb.'); setAsk(false); back(); }}>{b.active ? 'Stilllegen' : 'Wieder nutzen'}</button></Sheet>}
   </main></>);
 }
@@ -368,6 +376,7 @@ function More({ data, me, admin, now, go, save, toast, logout, backend, push, se
   const set = (absence: Member['absence'], t: string) => save([{ type: 'update', col: 'members', id: me.id, data: { absence } }], t);
   const german = (k: string) => k.split('-').reverse().join('.');
   return (<><Head title={me.name}><p>{admin ? 'Admin' : 'Jäger'}</p></Head><main>
+    <button className="second" onClick={() => go({ p: 'stats' })}>Auswertung</button>
     <PushBox {...{ backend, push, setPush, toast, admin, oldRules }} />
     <h2>Abwesenheit</h2>
     {a ? <><p>Vom {german(a.from)} bis {german(a.until)} vertritt dich {data.members.find(m => m.id === a.substituteId)?.name}.</p>

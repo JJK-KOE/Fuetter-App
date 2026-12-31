@@ -3,7 +3,7 @@ import {
   createUserWithEmailAndPassword, getAuth, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type Auth,
 } from 'firebase/auth';
 import {
-  clearIndexedDbPersistence, collection, doc, getDocFromServer, initializeFirestore, onSnapshot, persistentLocalCache, persistentMultipleTabManager,
+  clearIndexedDbPersistence, collection, doc, getDocFromServer, getDocsFromServer, initializeFirestore, onSnapshot, persistentLocalCache, persistentMultipleTabManager,
   query, terminate, Timestamp, where, writeBatch, type Firestore,
 } from 'firebase/firestore';
 import { firebaseConfig } from './firebase-config';
@@ -174,6 +174,17 @@ export function firebaseBackend(): Backend {
       catch (e) {
         const code = (e as { code?: string }).code;
         if (code !== 'auth/user-not-found') throw new Error(authText(code));
+      }
+    },
+    async deleteBarrel(id) {
+      try {
+        const found = await Promise.all((['entries', 'issues', 'moves'] as const).map(async c => (await getDocsFromServer(query(collection(db, c), where('barrelId', '==', id)))).docs));
+        const refs = found.flat().map(d => d.ref);
+        for (let i = 0; i < refs.length; i += 400) { const b = writeBatch(db); refs.slice(i, i + 400).forEach(r => b.delete(r)); await b.commit(); }
+        // Die Tonne selbst zuletzt: Bricht es vorher ab, lässt sich das Löschen wiederholen
+        await batchOf([{ type: 'delete', col: 'claims', id }, { type: 'delete', col: 'barrels', id }]);
+      } catch (e) {
+        throw new Error((e as { code?: string }).code === 'permission-denied' ? 'Löschen nicht möglich. Aktualisiere zuerst die Zugriffsregeln in Firebase.' : 'Das Löschen hat nicht vollständig geklappt. Prüfe die Verbindung und versuch es noch einmal.');
       }
     },
     pushState,
