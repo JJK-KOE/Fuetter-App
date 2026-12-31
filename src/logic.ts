@@ -3,6 +3,7 @@ import type { Barrel, Claim, Config, Entry, Member } from './types';
 const DAY = 86_400_000;
 export const pad = (n: number) => String(n).padStart(2, '0');
 export const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const startOfDay = (key: string) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d); };
 export const endOfDay = (key: string) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d, 23, 59, 59, 999); };
 /** Kalendertage von a nach b, unabhängig von Uhrzeit und Zeitumstellung */
 export const daysBetween = (a: Date, b: Date) =>
@@ -35,6 +36,7 @@ export function measurements(list: Entry[]) {
     if (fill.kind !== 'fill') return;
     let pick: Entry | null = null;
     for (const e of list.slice(i + 1)) {
+      if (e.emptied) break;
       if ((e.at.getTime() - fill.at.getTime()) / DAY >= 2) {
         pick = e;
         if (e.before === 0) break;
@@ -68,11 +70,15 @@ export function forecast(b: Barrel, entries: Entry[], c: Config, now: Date): For
   rate = Math.max(rate, b.targetPct / 365);
 
   const level = levelAfter(last), t = last.at.getTime();
+  const swap = b.change ? startOfDay(b.change.by) : null;
   const at = (goal: number) => new Date(t + (Math.max(0, level - goal) / rate) * DAY);
-  const dueAt = at(due), dueIn = dueAt <= now ? Math.min(0, daysBetween(now, dueAt)) : daysBetween(now, dueAt);
+  // Vor einer Umstellung soll die Tonne leer laufen: erst leer oder am Stichtag ist etwas zu tun
+  const dueAt = swap ? new Date(Math.min(+at(0), +swap)) : at(due), dueIn = dueAt <= now ? Math.min(0, daysBetween(now, dueAt)) : daysBetween(now, dueAt);
   const levelNow = Math.max(0, level - rate * Math.max(0, (now.getTime() - t) / DAY));
-  const light: Light = dueIn <= 0 ? 'red' : dueIn <= c.yellowDays ? 'yellow' : 'green';
+  const light: Light = dueIn <= 0 ? 'red' : !swap && dueIn <= c.yellowDays ? 'yellow' : 'green';
   const text = level === 0 ? 'Leer'
+    : swap && now >= swap ? 'Futter jetzt umstellen' : swap && dueIn <= 0 ? 'Vermutlich leer'
+    : swap ? `Läuft leer bis ${swap.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}`
     : dueIn < 0 ? `Seit ${-dueIn} ${dueIn === -1 ? 'Tag' : 'Tagen'} überfällig`
     : dueIn === 0 ? 'Heute fällig' : dueIn === 1 ? 'Morgen fällig' : `Fällig in ${dueIn} Tagen`;
   return { light, text, dueIn: level === 0 ? Math.min(dueIn, -1) : dueIn, emptyAt: at(0), levelNow, learned: m.length, rate };

@@ -38,6 +38,10 @@ var import_firebase_functions = require("firebase-functions");
 var DAY = 864e5;
 var pad = (n) => String(n).padStart(2, "0");
 var dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+var startOfDay = (key2) => {
+  const [y, m, d] = key2.split("-").map(Number);
+  return new Date(y, m - 1, d);
+};
 var daysBetween = (a, b) => Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / DAY);
 var isWinter = (d, c) => {
   const m = d.getMonth() + 1;
@@ -51,6 +55,7 @@ function measurements(list) {
     if (fill.kind !== "fill") return;
     let pick = null;
     for (const e of list.slice(i + 1)) {
+      if (e.emptied) break;
       if ((e.at.getTime() - fill.at.getTime()) / DAY >= 2) {
         pick = e;
         if (e.before === 0) break;
@@ -82,11 +87,12 @@ function forecast(b, entries, c, now) {
   }
   rate = Math.max(rate, b.targetPct / 365);
   const level = levelAfter(last), t = last.at.getTime();
+  const swap = b.change ? startOfDay(b.change.by) : null;
   const at = (goal) => new Date(t + Math.max(0, level - goal) / rate * DAY);
-  const dueAt = at(due), dueIn = dueAt <= now ? Math.min(0, daysBetween(now, dueAt)) : daysBetween(now, dueAt);
+  const dueAt = swap ? new Date(Math.min(+at(0), +swap)) : at(due), dueIn = dueAt <= now ? Math.min(0, daysBetween(now, dueAt)) : daysBetween(now, dueAt);
   const levelNow = Math.max(0, level - rate * Math.max(0, (now.getTime() - t) / DAY));
-  const light = dueIn <= 0 ? "red" : dueIn <= c.yellowDays ? "yellow" : "green";
-  const text = level === 0 ? "Leer" : dueIn < 0 ? `Seit ${-dueIn} ${dueIn === -1 ? "Tag" : "Tagen"} \xFCberf\xE4llig` : dueIn === 0 ? "Heute f\xE4llig" : dueIn === 1 ? "Morgen f\xE4llig" : `F\xE4llig in ${dueIn} Tagen`;
+  const light = dueIn <= 0 ? "red" : !swap && dueIn <= c.yellowDays ? "yellow" : "green";
+  const text = level === 0 ? "Leer" : swap && now >= swap ? "Futter jetzt umstellen" : swap && dueIn <= 0 ? "Vermutlich leer" : swap ? `L\xE4uft leer bis ${swap.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })}` : dueIn < 0 ? `Seit ${-dueIn} ${dueIn === -1 ? "Tag" : "Tagen"} \xFCberf\xE4llig` : dueIn === 0 ? "Heute f\xE4llig" : dueIn === 1 ? "Morgen f\xE4llig" : `F\xE4llig in ${dueIn} Tagen`;
   return { light, text, dueIn: level === 0 ? Math.min(dueIn, -1) : dueIn, emptyAt: at(0), levelNow, learned: m.length, rate };
 }
 var activeClaim = (b, claims, entries, now) => {
@@ -116,10 +122,7 @@ var defaultConfig = {
     { id: "kueken", name: "Weizenmischung mit Putenstarter 1", kgPerLiter: 0.75, mix: [{ ref: "weizen", pct: 80 }, { ref: "k-puten", pct: 20 }] }
   ],
   components: [{ id: "k-mais", name: "Mais" }, { id: "k-weizen", name: "Weizen" }, { id: "k-soja", name: "Soja 447" }, { id: "k-muschel", name: "Muschelschrot" }, { id: "k-puten", name: "Putenstarter 1" }],
-  startFeedId: "mais",
-  baseFeedId: "weizen",
-  baseFrom: "",
-  phases: [{ from: "05-15", to: "08-15", feedId: "kueken" }],
+  phases: [{ from: "05-15", to: "08-15", feedId: "kueken", insteadOf: "weizen" }],
   transitionDays: 14,
   transitionPct: 50,
   stockLead: 14,
@@ -131,7 +134,7 @@ var defaultConfig = {
 // src/feed.ts
 function fullConfig(raw) {
   const c = { ...defaultConfig, ...raw };
-  return { ...c, feeds: c.feeds.map((f) => ({ ...f, mix: f.mix ?? defaultConfig.feeds.find((d) => d.id === f.id)?.mix ?? [] })) };
+  return { ...c, phases: c.phases.map((p) => ({ ...p, insteadOf: p.insteadOf ?? "weizen" })), feeds: c.feeds.map((f) => ({ ...f, mix: f.mix ?? defaultConfig.feeds.find((d) => d.id === f.id)?.mix ?? [] })) };
 }
 function flat(feedId, c, depth = 0) {
   const out = {};
@@ -155,16 +158,20 @@ var density = (feedId, oldId, oldPct, c) => {
   return oldId ? 1 / ((1 - oldPct / 100) / d(feedId) + oldPct / 100 / d(oldId)) : d(feedId);
 };
 var key = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-function feedOn(d, c) {
-  if (!c.baseFrom || key(d) < c.baseFrom) return c.startFeedId;
+var barrelFeed = (b, entries, c) => {
+  if (b.feedId && c.feeds.some((f) => f.id === b.feedId)) return b.feedId;
+  const last = entriesOf(b.id, entries).filter((e) => e.kind === "fill").at(-1)?.feedId;
+  return c.phases.find((p) => p.feedId === last)?.insteadOf ?? c.feeds.find((f) => f.id === last)?.id ?? c.feeds[0].id;
+};
+function feedOn(d, base, c) {
   const md = key(d).slice(5);
-  return c.phases.find((p) => p.from <= p.to ? md >= p.from && md <= p.to : md >= p.from || md <= p.to)?.feedId ?? c.baseFeedId;
+  return c.phases.find((p) => p.insteadOf === base && (p.from <= p.to ? md >= p.from && md <= p.to : md >= p.from || md <= p.to))?.feedId ?? base;
 }
 var shift = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-function nextChange(now, c) {
-  const cur = feedOn(now, c);
-  for (let i = 1; i <= 400; i++) {
-    const d = shift(now, i), f = feedOn(d, c);
+function nextChange(now, base, c) {
+  const cur = feedOn(now, base, c);
+  for (let i = 1; i <= 366; i++) {
+    const d = shift(now, i), f = feedOn(d, base, c);
     if (f !== cur) return { date: d, to: f };
   }
   return null;
@@ -179,24 +186,46 @@ function stockLevel(id, stock, entries) {
 }
 var HORIZON = 365;
 function stockDays(data, now) {
-  const c = data.config, liters = data.barrels.filter((b) => b.active).reduce((n, b) => n + forecast(b, data.entries, c, now).rate * b.liters / 100, 0);
-  const ids = c.components.map((x) => x.id).filter((id) => c.feeds.some((f) => id in flat(f.id, c)));
+  const c = data.config, ids = c.components.map((x) => x.id).filter((id) => c.feeds.some((f) => id in flat(f.id, c)));
   const level = Object.fromEntries(ids.map((id) => [id, stockLevel(id, data.stock, data.entries)]));
-  const back = Math.ceil(c.transitionDays), plan = Array.from({ length: HORIZON + back }, (_, i) => feedOn(shift(now, i - back), c)), p = 100 - c.transitionPct;
-  const cache = /* @__PURE__ */ new Map(), used = {}, out = {}, soon = /* @__PURE__ */ new Set();
-  for (let i = 0; i < HORIZON; i++) {
-    const f = plan[i + back];
-    let old = null;
-    for (let k = 1; k <= back; k++) if (plan[i + back - k] !== f) {
-      old = plan[i + back - k];
-      break;
+  const used = {}, out = {}, soon = /* @__PURE__ */ new Set(), p = 100 - c.transitionPct;
+  const daily = /* @__PURE__ */ new Map(), swaps = [];
+  for (const b of data.barrels.filter((x) => x.active)) {
+    const perDay = forecast(b, data.entries, c, now).rate * b.liters / 100;
+    if (b.change) swaps.push({ day: Math.max(0, daysBetween(now, startOfDay(b.change.by))), base: b.change.feedId, perDay, first: b.liters * b.targetPct / 100 });
+    else {
+      const f = barrelFeed(b, data.entries, c);
+      daily.set(f, (daily.get(f) ?? 0) + perDay);
     }
-    const mix = f + "|" + old;
-    if (!cache.has(mix)) cache.set(mix, partsFor(liters * density(f, old, p, c) * 1e3, f, old, p, c));
-    for (const [k, v] of Object.entries(cache.get(mix))) {
-      if (!v) continue;
-      used[k] = (used[k] ?? 0) + v / 1e3;
-      if (i < c.stockLead) soon.add(k);
+  }
+  const back = Math.ceil(c.transitionDays), plans = /* @__PURE__ */ new Map(), cache = /* @__PURE__ */ new Map();
+  const plan = (base) => {
+    if (!plans.has(base)) plans.set(base, Array.from({ length: HORIZON + back }, (_, i) => feedOn(shift(now, i - back), base, c)));
+    return plans.get(base);
+  };
+  for (let i = 0; i < HORIZON; i++) {
+    const add = (base, liters, mixing) => {
+      const days = plan(base), f = days[i + back];
+      let old = null;
+      for (let k = 1; mixing && k <= back; k++) if (days[i + back - k] !== f) {
+        old = days[i + back - k];
+        break;
+      }
+      const mix = f + "|" + old;
+      if (!cache.has(mix)) cache.set(mix, partsFor(density(f, old, p, c) * 1e3, f, old, p, c));
+      for (const [k, v] of Object.entries(cache.get(mix))) {
+        if (v && liters) {
+          used[k] = (used[k] ?? 0) + v * liters / 1e3;
+          if (i < c.stockLead) soon.add(k);
+        }
+      }
+    };
+    for (const s of swaps) if (s.day === i) {
+      add(s.base, s.first, false);
+      daily.set(s.base, (daily.get(s.base) ?? 0) + s.perDay);
+    }
+    daily.forEach((liters, base) => add(base, liters, true));
+    for (const k of Object.keys(used)) {
       const have = level[k];
       if (have && used[k] > have.kg && !(k in out)) out[k] = i;
     }
@@ -208,7 +237,7 @@ function stockDays(data, now) {
 var names = (l) => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} und ${l.at(-1)}`;
 function planDay(data, alerts, now) {
   const active = data.members.filter((m) => m.active), next = [];
-  const boxes = new Map(active.map((m) => [m.id, { late: [], mine: [], ask: [], missing: [] }]));
+  const boxes = new Map(active.map((m) => [m.id, { late: [], swap: [], mine: [], ask: [], missing: [] }]));
   const put = (who, k, b) => {
     if (who) boxes.get(who)?.[k].push(b);
   };
@@ -224,10 +253,11 @@ function planDay(data, alerts, now) {
     const a = old ? { ...old } : { id: b.id, cycle, askedAt: null, ownerAt: null, redAt: null };
     const claim = activeClaim(b, data.claims, data.entries, now), claimIn = claim ? daysBetween(now, claim.until) : null;
     if (f.light === "red") {
+      const box = b.change ? "swap" : "late";
       a.redAt ??= now;
       if (!(claimIn !== null && claimIn > 0 && claimIn <= 2)) {
-        if (daysBetween(a.redAt, now) >= 2 && claimIn !== 0) active.forEach((m) => put(m.id, "late", b));
-        else put(responsible, "late", b);
+        if (daysBetween(a.redAt, now) >= 2 && claimIn !== 0) active.forEach((m) => put(m.id, box, b));
+        else put(responsible, box, b);
       }
     } else if (claimIn === 0) put(responsible, "mine", b);
     else if (!claim) {
@@ -243,18 +273,19 @@ function planDay(data, alerts, now) {
   }
   const messages = [];
   for (const [memberId, x] of boxes) {
-    const all = [...x.late, ...x.mine, ...x.ask, ...x.missing];
+    const all = [...x.late, ...x.swap, ...x.mine, ...x.ask, ...x.missing];
     if (!all.length) continue;
     const n = (l) => names(l.map((b) => b.name));
     const lines = [
       x.late.length && `Braucht Futter: ${n(x.late)}.`,
+      x.swap.length && `Futter umstellen: ${n(x.swap)}.`,
       x.mine.length && `Du bist zust\xE4ndig: ${n(x.mine)}.`,
       x.ask.length && `Bald f\xE4llig, wer \xFCbernimmt? ${n(x.ask)}.`,
       x.missing.length && `F\xFCllstand fehlt: ${n(x.missing)}.`
     ].filter(Boolean);
     const one = all.length === 1 ? all[0] : null;
-    const title = one ? x.late.length ? `${one.name} braucht Futter` : x.mine.length ? `Du bist f\xFCr ${one.name} zust\xE4ndig` : x.ask.length ? `${one.name} ist bald f\xE4llig` : `${one.name}: F\xFCllstand fehlt` : `${all.length} Tonnen brauchen Aufmerksamkeit`;
-    const body = one ? x.late.length ? "Bitte bald bef\xFCllen oder jemanden finden, der hinf\xE4hrt." : x.mine.length ? "Bitte in den n\xE4chsten Tagen bef\xFCllen." : x.ask.length ? "Wer \xFCbernimmt?" : "Bitte einmal nachsehen und melden." : lines.join("\n");
+    const title = one ? x.late.length ? `${one.name} braucht Futter` : x.swap.length ? `${one.name}: Futter umstellen` : x.mine.length ? `Du bist f\xFCr ${one.name} zust\xE4ndig` : x.ask.length ? `${one.name} ist bald f\xE4llig` : `${one.name}: F\xFCllstand fehlt` : `${all.length} Tonnen brauchen Aufmerksamkeit`;
+    const body = one ? x.late.length ? "Bitte bald bef\xFCllen oder jemanden finden, der hinf\xE4hrt." : x.swap.length ? `Neues Futter: ${feedName(data.barrels.find((b) => b.id === one.id)?.change?.feedId ?? null, data.config)}. Umstellen oder noch einmal bef\xFCllen?` : x.mine.length ? "Bitte in den n\xE4chsten Tagen bef\xFCllen." : x.ask.length ? "Wer \xFCbernimmt?" : "Bitte einmal nachsehen und melden." : lines.join("\n");
     messages.push({ memberId, title, body, barrelId: one?.id ?? null });
   }
   return { messages, alerts: next };
@@ -262,11 +293,12 @@ function planDay(data, alerts, now) {
 function planNotices(data, old, now) {
   const c = data.config, active = data.members.filter((m) => m.active), messages = [];
   const state = { day: dayKey(now), change: old.change, low: [] };
-  const next = nextChange(now, c);
+  const bases = [...new Set(data.barrels.filter((b) => b.active).map((b) => b.change?.feedId ?? barrelFeed(b, data.entries, c)))];
+  const next = bases.map((base) => ({ base, ...nextChange(now, base, c) })).filter((x) => x.date).sort((a, b) => +a.date - +b.date)[0];
   if (next && daysBetween(now, next.date) <= 7 && old.change !== dayKey(next.date)) {
     state.change = dayKey(next.date);
     const on = next.date.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
-    active.forEach((m) => messages.push({ memberId: m.id, barrelId: null, title: `Futterwechsel am ${on}`, body: `Dann gibt es ${feedName(next.to, c)}. In den ersten ${c.transitionDays} Tagen mit dem alten Futter mischen.` }));
+    active.forEach((m) => messages.push({ memberId: m.id, barrelId: null, title: `Futterwechsel am ${on}`, body: `F\xFCr Tonnen mit ${feedName(next.base, c)} gibt es dann ${feedName(next.to, c)}. In den ersten ${c.transitionDays} Tagen mit dem alten Futter mischen.` }));
   }
   const short = stockDays(data, now).filter((s) => s.kg !== null && s.days !== null && s.days < c.stockLead);
   state.low = short.map((s) => s.id);

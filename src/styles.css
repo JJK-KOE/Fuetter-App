@@ -46,6 +46,8 @@ aside{background:var(--soft);margin:-18px -18px 18px;padding:16px 18px 8px}aside
 h2.top{margin-top:4px}.bars .wide{grid-column:1/-1}
 .lead{padding:16px 0 2px}.lead strong{font-size:52px;line-height:1.05}.lead p{font-size:19px;margin:4px 0 0}
 .danger{display:block;color:light-dark(#b81414,#ff9d9d)}.dangerous{background:#b81414;border-color:#b81414;color:#fff}
+.ways .check{min-height:52px;font-size:18px}.ways input[type=radio]{border-radius:50%}.notice{background:var(--soft);border-radius:10px;padding:12px 14px;font-weight:600;margin:-8px 0 22px}.fixed{margin:14px 0}.fixed span{font-weight:600}.fixed strong{display:block;margin-top:18px;font-size:19px;line-height:1.2}
+aside+aside{margin-top:-10px}
 .empty{padding:28px 0;font-size:19px}
 .now{display:flex;gap:22px;align-items:center}.now p{margin:4px 0 0;color:var(--dim)}.now .big{color:var(--ink);font-size:26px;line-height:1.15;font-weight:700;margin-top:10px}
 .duty{background:var(--soft);margin:18px -18px 4px;padding:14px 18px;font-size:20px;font-weight:600}.duty small{font-weight:400}

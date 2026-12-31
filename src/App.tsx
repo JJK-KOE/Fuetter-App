@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { activeClaim, dayKey, duty, endOfDay, entriesOf, fillSince, forecast, kgFor, num, parseNum, type Duty, type Forecast } from './logic';
+import { activeClaim, dayKey, daysBetween, duty, endOfDay, entriesOf, fillSince, forecast, kgFor, num, parseNum, startOfDay, type Duty, type Forecast } from './logic';
 import { newId, type Backend, type Barrel, type Config, type Data, type Entry, type Issue, type Loc, type Member, type Op, type PushState, type State } from './types';
 import { isQuiet } from './notify';
-import { density, feedName, partsFor, suggest } from './feed';
+import { barrelFeed, baseFeeds, density, feedName, feedOn, feedsOf, partsFor, suggest } from './feed';
 import { FeedPage, FeedPlan } from './FeedPage';
 import { StatsPage } from './StatsPage';
 import { RevierMap, type Pin } from './map';
@@ -202,13 +202,15 @@ function MapPage({ rows, go }: Ctx) {
 }
 
 function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }) {
-  const [sheet, setSheet] = useState<'claim' | Entry | null>(null);
+  const [sheet, setSheet] = useState<'claim' | 'feed' | Entry | null>(null);
   const f = forecast(b, data.entries, data.config, now), d = duty(b, data.members, data.claims, data.entries, now);
   const claim = activeClaim(b, data.claims, data.entries, now), mine = claim?.memberId === me.id;
   const name = (id: string) => data.members.find(m => m.id === id)?.name ?? 'Unbekannt';
   const list = entriesOf(b.id, data.entries).reverse(), moves = data.moves.filter(m => m.barrelId === b.id).sort((x, y) => +y.at - +x.at);
   const mineIssues = data.issues.filter(i => i.barrelId === b.id).sort((x, y) => +y.at - +x.at), open = mineIssues.filter(isOpen), done = mineIssues.filter(i => i.doneBy);
   const issue = (i: Issue, x: Record<string, unknown>, ok: string) => save([{ type: 'update', col: 'issues', id: i.id, data: x }], ok);
+  const c = data.config, base = barrelFeed(b, data.entries, c), today = feedOn(now, base, c), others = feedsOf(b, c).filter(x => x.id !== base);
+  const plan = (change: Barrel['change'], ok: string) => { save([{ type: 'update', col: 'barrels', id: b.id, data: { change } }], ok); setSheet(null); };
   const take = (key: string) => {
     const old = data.claims.find(c => c.id === b.id), filled = old && fillSince(b.id, data.entries, old.createdAt);
     save([{ type: 'set', col: 'claims', id: b.id, data: { memberId: me.id, until: endOfDay(key), createdAt: new Date(), replacesEntry: filled?.id ?? null } }], 'Eingetragen. Alle sehen, dass du hinfährst.');
@@ -221,8 +223,10 @@ function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }
       <section className="now"><Drum level={f.levelNow} target={b.targetPct} size={104} />
         <div><Status light={f.light}>{f.text}</Status>
           <p className="big">{f.levelNow === null ? 'Noch kein Füllstand' : f.levelNow < 1 ? 'Wahrscheinlich leer' : `Etwa ${Math.round(f.levelNow)} % voll`}</p>
-          <p>{b.liters} Liter, Ziel {b.targetPct} %</p>
+          <p>{feedName(today, c)}, {b.liters} Liter, Ziel {b.targetPct} %</p>
           {f.levelNow !== null && <p>{f.learned >= 2 ? `Geschätzt aus ${f.learned} Messungen` : 'Noch wenig Daten, vorsichtig geschätzt'}</p>}</div></section>
+      {b.change && <section className="issue"><h2>Umstellung auf {feedName(b.change.feedId, c)}</h2><p>Bis {short(startOfDay(b.change.by))} leer laufen lassen. Beim nächsten Befüllen wählst du, ob du umstellst oder noch einmal {feedName(today, c)} einfüllst.</p>
+        <button className="plain" onClick={() => plan(null, 'Umstellung abgebrochen.')}>Umstellung abbrechen</button></section>}
       {open.map(i => <section className="issue" key={i.id}><h2>{i.text}</h2>
         <small>Gemeldet von {name(i.memberId)}, {long(i.at)}{i.pending ? ', wird noch übertragen' : ''}</small>
         <p>{i.takenBy ? i.takenBy === me.id ? 'Du kümmerst dich darum' : `${name(i.takenBy)} kümmert sich darum` : 'Noch kümmert sich niemand'}</p>
@@ -236,8 +240,9 @@ function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }
           : <button className="second" disabled={!!claim} onClick={() => setSheet('claim')}>Ich fahre hin</button>}
         <button className="second" onClick={() => go({ p: 'level', id: b.id })}>Füllstand melden</button></div>
       <button className="second" onClick={() => go({ p: 'issue', id: b.id })}>Handlungsbedarf melden</button>
+      {!b.change && !!others.length && <button className="second" onClick={() => setSheet('feed')}>Futter umstellen</button>}
       <h2>Verlauf</h2>
-      <ul className="log">{list.map(e => <li key={e.id}><div><strong>{e.kind === 'fill' ? `Befüllt von ${e.before} auf ${e.after} %` : `Füllstand ${e.before} %`}</strong>
+      <ul className="log">{list.map(e => <li key={e.id}><div><strong>{e.kind === 'fill' ? e.emptied ? `Futter umgestellt, auf ${e.after} % befüllt` : `Befüllt von ${e.before} auf ${e.after} %` : `Füllstand ${e.before} %`}</strong>
         <small>{long(e.at)}, {name(e.memberId)}{e.kg !== null ? `, ${num(e.kg)} kg ${feedName(e.feedId, data.config)}${e.oldFeedId ? `, gemischt mit ${feedName(e.oldFeedId, data.config)}` : ''}` : ''}{e.pending ? ', wird noch übertragen' : ''}</small>
         {e.note && <p>{e.note}</p>}</div>
         {(e.memberId === me.id || admin) && <button className="plain" onClick={() => setSheet(e)}>Löschen</button>}</li>)}
@@ -254,7 +259,8 @@ function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }
       <button className="second" onClick={() => take(dayKey(day(1)))}>Morgen</button>
       <button className="second" onClick={() => take(dayKey(day(2)))}>{day(2).toLocaleDateString('de-DE', { weekday: 'long' })}</button>
       <label>Anderer Tag<input type="date" min={dayKey(now)} max={dayKey(day(21))} onChange={e => { const k = e.target.value; if (k >= dayKey(now) && k <= dayKey(day(21))) take(k); }} /></label></Sheet>}
-    {sheet && sheet !== 'claim' && <Sheet title="Eintrag löschen?" onClose={() => setSheet(null)}>
+    {sheet === 'feed' && <ChangeSheet feeds={others} from={feedName(base, c)} today={dayKey(now)} onClose={() => setSheet(null)} onSave={x => plan(x, 'Umstellung geplant.')} />}
+    {sheet && typeof sheet === 'object' && <Sheet title="Eintrag löschen?" onClose={() => setSheet(null)}>
       <p>Die App rechnet dann ohne diesen Eintrag vom {long(sheet.at)}.</p>
       <button className="main" onClick={() => { save([{ type: 'update', col: 'entries', id: sheet.id, data: { voidedBy: me.id } }], 'Eintrag gelöscht.'); setSheet(null); }}>Eintrag löschen</button></Sheet>}
   </>);
@@ -274,28 +280,52 @@ function Report({ b, me, back, save }: Ctx & { b: Barrel }) {
     <button className="main" disabled={!text.trim()} onClick={() => { save([issueOp(b.id, me.id, text.trim())], 'Handlungsbedarf gemeldet.'); back(); }}>Handlungsbedarf melden</button></main></>);
 }
 
+function ChangeSheet({ feeds, from, today, onClose, onSave }: { feeds: Config['feeds']; from: string; today: string; onClose: () => void; onSave: (x: { feedId: string; by: string }) => void }) {
+  const [feedId, setFeed] = useState(feeds[0].id), [by, setBy] = useState('');
+  return <Sheet title="Futter umstellen" onClose={onClose}>
+    <label>Neues Futter<select value={feedId} onChange={e => setFeed(e.target.value)}>{feeds.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+    <label>Tonne soll spätestens leer sein am<input type="date" min={today} value={by} onChange={e => setBy(e.target.value)} /></label>
+    <p>Bis dahin fordert die App nicht mehr zum Nachfüllen auf. {from} kann aufgebraucht werden.</p>
+    <button className="main" disabled={!by || by < today} onClick={() => onSave({ feedId, by })}>Umstellung planen</button></Sheet>;
+}
+
 function Fill({ b, data, me, now, back, save }: Ctx & { b: Barrel }) {
-  const c = data.config, feeds = c.feeds, tip = suggest(b.id, data.entries, c, now);
+  const c = data.config, cur = barrelFeed(b, data.entries, c), change = b.change ?? null, choices = feedsOf(b, c), list = choices.some(f => f.id === cur) ? choices : [...c.feeds.filter(f => f.id === cur), ...choices];
+  // Bei geplanter Umstellung: umstellen, noch einmal befüllen oder noch nicht entschieden
+  const [way, setWay] = useState<'swap' | 'again' | null>(null), [picked, setPicked] = useState(cur), base = change ? (way === 'swap' ? change.feedId : cur) : picked, swap = base !== cur;
+  const tip = suggest(b, data.entries, base, c, now), feedId = tip.feedId, name = (id: string) => feedName(feedOn(now, id, c), c);
+  const rest = change ? Math.min(b.targetPct, Math.max(5, Math.ceil(forecast(b, data.entries, c, now).rate * daysBetween(now, startOfDay(change.by)) / 5) * 5)) : b.targetPct;
   const [before, setBefore] = useState<number | null>(null), [after, setAfter] = useState(b.targetPct);
-  const [feedId, setFeed] = useState(tip.feedId), [mixOld, setMixOld] = useState(true), [kgText, setKg] = useState<string | null>(null), [note, setNote] = useState(''), [todo, setTodo] = useState(false);
-  const canMix = !!tip.oldId && feedId === tip.feedId, oldId = canMix && mixOld ? tip.oldId : null, oldPct = 100 - c.transitionPct;
-  const auto = kgFor(b.liters, before ?? 0, after, density(feedId, oldId, oldPct, c));
+  const [mixOld, setMixOld] = useState(true), [kgText, setKg] = useState<string | null>(null), [note, setNote] = useState(''), [todo, setTodo] = useState(false);
+  const canMix = !!tip.oldId && !swap, oldId = canMix && mixOld ? tip.oldId : null, oldPct = 100 - c.transitionPct;
+  // Bei einer Umstellung kommt das alte Futter heraus, es zählt also die ganze Füllung
+  const start = swap ? 0 : before ?? 0, auto = kgFor(b.liters, start, after, density(feedId, oldId, oldPct, c));
   const kg = kgText === null ? auto : parseNum(kgText);
-  const problem = before === null ? 'Stelle zuerst ein, wie voll die Tonne war.' : after <= before ? 'Nach dem Befüllen muss mehr drin sein als vorher.' : kg === null || kg <= 0 || kg > 5000 ? 'Prüfe die Menge in kg.' : '';
+  const problem = change && !way ? 'Wähle zuerst, wie es weitergeht.' : before === null ? 'Stelle zuerst ein, wie voll die Tonne war.' : after <= start ? 'Nach dem Befüllen muss mehr drin sein als vorher.' : kg === null || kg <= 0 || kg > 5000 ? 'Prüfe die Menge in kg.' : '';
   const submit = () => {
     if (problem) return;
-    save([{ type: 'set', col: 'entries', id: newId(), data: { barrelId: b.id, memberId: me.id, at: new Date(), kind: 'fill', before, after, feedId, oldFeedId: oldId, oldPct: oldId ? oldPct : null, kg, parts: partsFor(kg!, feedId, oldId, oldPct, c), note: note.trim(), voidedBy: null } }, ...(todo && note.trim() ? [issueOp(b.id, me.id, note.trim())] : [])], `${b.name}: Befüllung gespeichert.`);
+    const at = new Date(), leftover = swap && before! > 0, ops: Op[] = [];
+    if (leftover) ops.push({ type: 'set', col: 'entries', id: newId(), data: { barrelId: b.id, memberId: me.id, at: new Date(+at - 1000), kind: 'level', before, after: null, feedId: null, kg: null, note: '', voidedBy: null } });
+    ops.push({ type: 'set', col: 'entries', id: newId(), data: { barrelId: b.id, memberId: me.id, at, kind: 'fill', before: leftover ? 0 : before, after, feedId, oldFeedId: oldId, oldPct: oldId ? oldPct : null, kg, parts: partsFor(kg!, feedId, oldId, oldPct, c), emptied: leftover, note: note.trim(), voidedBy: null } });
+    if (swap || b.feedId !== base) ops.push({ type: 'update', col: 'barrels', id: b.id, data: swap ? { feedId: base, change: null } : { feedId: base } });
+    if (todo && note.trim()) ops.push(issueOp(b.id, me.id, note.trim()));
+    save(ops, swap ? `${b.name}: auf ${name(base)} umgestellt.` : `${b.name}: Befüllung gespeichert.`);
     back();
   };
   return (<><Head title={`${b.name} befüllen`} back={back} /><main>
+    {change && <fieldset className="ways"><legend>Wie geht es weiter?</legend>
+      <label className="check"><input type="radio" name="way" checked={way === 'swap'} onChange={() => { setWay('swap'); setAfter(b.targetPct); }} />Jetzt auf {name(change.feedId)} umstellen</label>
+      <label className="check"><input type="radio" name="way" checked={way === 'again'} onChange={() => { setWay('again'); setAfter(rest); }} />Noch einmal mit {name(cur)} befüllen</label>
+      {way === 'again' && change.by > dayKey(now) && <p className="hint">Bis zur Umstellung am {short(startOfDay(change.by))} reichen etwa {rest} %.</p>}</fieldset>}
     <Slider label="So voll war sie vorher" value={before} onChange={setBefore} liters={b.liters} />
+    {swap && <p className="notice">{before ? `Nimm zuerst den Rest ${name(cur)} heraus. Die Tonne muss für ${name(base)} leer sein.` : `Die Tonne muss für ${name(base)} ganz leer sein.`}</p>}
     <Slider label="So voll ist sie jetzt" value={after} onChange={setAfter} liters={b.liters} target={b.targetPct} />
-    <div className="pair"><label>Futter<select value={feedId} onChange={e => setFeed(e.target.value)}>{feeds.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+    <div className="pair">{change || list.length < 2 ? <div className="fixed"><span>Futter</span><strong>{feedName(feedId, c)}</strong></div> : <label>Futter<select value={picked} onChange={e => setPicked(e.target.value)}>{list.map(f => <option key={f.id} value={f.id}>{name(f.id)}</option>)}</select></label>}
       <label>Menge in kg<input inputMode="decimal" value={kgText ?? (before === null ? '' : num(auto))} placeholder="wird berechnet" onChange={e => setKg(e.target.value || null)} /></label></div>
-    {canMix && <label className="check"><input type="checkbox" checked={mixOld} onChange={e => setMixOld(e.target.checked)} />Futterumstellung: {num(oldPct)} % {feedName(tip.oldId, c)} untermischen</label>}
+    {canMix && <label className="check"><input type="checkbox" checked={mixOld} onChange={e => setMixOld(e.target.checked)} />Futterwechsel: {num(oldPct)} % {feedName(tip.oldId, c)} untermischen</label>}
     {!problem && <p className="hint">{Object.entries(partsFor(kg!, feedId, oldId, oldPct, c)).map(([k, v]) => `${num(Math.round(v * 10) / 10)} kg ${c.components.find(x => x.id === k)?.name ?? k}`).join(', ')}</p>}
     <NoteField {...{ note, setNote, todo, setTodo }} />
-    <div className="dock">{problem && <p className="hint">{problem}</p>}<button className="main" disabled={!!problem} onClick={submit}>Befüllung speichern</button></div>
+    <div className="dock">{problem && <p className="hint">{problem}</p>}<button className="main" disabled={!!problem} onClick={submit}>{swap ? 'Umstellung speichern' : 'Befüllung speichern'}</button></div>
   </main></>);
 }
 
@@ -313,6 +343,7 @@ function Level({ b, me, back, save }: Ctx & { b: Barrel }) {
 function Edit({ b, data, me, admin, rows, back, save, backend, toast }: Ctx & { b?: Barrel }) {
   const [name, setName] = useState(b?.name ?? ''), [liters, setLiters] = useState(b ? num(b.liters) : ''), [target, setTarget] = useState(b?.targetPct ?? 75);
   const [owner, setOwner] = useState(b?.ownerId ?? me.id), [loc, setLoc] = useState<Loc | null>(b?.location ?? null), [gps, setGps] = useState(''), [ask, setAsk] = useState(false), [kill, setKill] = useState<string | null>(null), [busy, setBusy] = useState(false), [onMap, setOnMap] = useState(false);
+  const all = baseFeeds(data.config), [feed, setFeed] = useState(b ? barrelFeed(b, data.entries, data.config) : all[0].id), [fits, setFits] = useState<string[]>(b?.feedIds?.length ? b.feedIds : all.map(f => f.id));
   const l = parseNum(liters), ok = name.trim() && l && l > 0 && l <= 5000;
   const locate = () => {
     if (!navigator.geolocation) return setGps('Dieses Gerät kann den Standort nicht bestimmen.');
@@ -323,7 +354,7 @@ function Edit({ b, data, me, admin, rows, back, save, backend, toast }: Ctx & { 
       { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 });
   };
   const submit = () => {
-    const id = b?.id ?? newId(), moved = b && loc && (b.location?.lat !== loc.lat || b.location?.lng !== loc.lng), base = { name: name.trim(), liters: l, targetPct: target, ownerId: owner, location: loc };
+    const id = b?.id ?? newId(), moved = b && loc && (b.location?.lat !== loc.lat || b.location?.lng !== loc.lng), base = { name: name.trim(), liters: l, targetPct: target, ownerId: owner, location: loc, feedId: feed, feedIds: all.every(f => f.id === feed || fits.includes(f.id)) ? null : [...new Set([feed, ...fits])] };
     const ops: Op[] = [b ? { type: 'update', col: 'barrels', id, data: base } : { type: 'set', col: 'barrels', id, data: { ...base, active: true, createdBy: me.id, createdAt: new Date() } }];
     if (moved) ops.push({ type: 'set', col: 'moves', id: newId(), data: { barrelId: id, memberId: me.id, at: new Date(), from: b.location, to: loc } });
     save(ops, b ? 'Tonne gespeichert.' : 'Tonne angelegt. Melde jetzt noch den Füllstand.'); back();
@@ -334,6 +365,8 @@ function Edit({ b, data, me, admin, rows, back, save, backend, toast }: Ctx & { 
     <Slider label="Bis hierhin wird sie gefüllt" value={target} min={5} onChange={setTarget} liters={l ?? 0} hint="Große Tonnen müssen nicht voll werden. Die Ampel richtet sich nach diesem Ziel." />
     <label>Stammjäger<select value={owner} disabled={!!b && !admin} onChange={e => setOwner(e.target.value)}>{data.members.filter(m => m.active || m.id === owner).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
       {b && !admin && <small>Den Stammjäger kann nur der Admin ändern.</small>}</label>
+    <label>Aktuelles Futter<select value={feed} disabled={!!b?.change} onChange={e => setFeed(e.target.value)}>{all.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select>{b?.change && <small>Während einer geplanten Umstellung gesperrt.</small>}</label>
+    <fieldset className="ways"><legend>Geeignet für</legend><p>Welche Sorten passen durch die Löcher, ohne herauszurieseln?</p>{all.map(f => <label className="check" key={f.id}><input type="checkbox" checked={f.id === feed || fits.includes(f.id)} disabled={f.id === feed || f.id === b?.change?.feedId} onChange={e => setFits(e.target.checked ? [...fits, f.id] : fits.filter(x => x !== f.id))} />{f.name}</label>)}</fieldset>
     <fieldset className="loc"><legend>Standort</legend><p role="status">{gps || (loc ? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}` : 'Noch nicht gesetzt. Stell dich direkt neben die Tonne.')}</p>
       <button type="button" className="second" onClick={locate}>{loc ? 'Hierher versetzen' : 'Aktuellen Standort übernehmen'}</button>
       {onMap ? <><p>Tippe auf die Stelle oder ziehe die Markierung dorthin.</p><RevierMap pins={pinsOf(rows.filter(r => r.b.id !== b?.id))} pick={loc} onPick={x => { setLoc(x); setGps(''); }} /></>

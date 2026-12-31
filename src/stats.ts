@@ -19,7 +19,7 @@ export function emptySpans(b: Barrel, data: Data, now: Date): { spans: [number, 
   list.forEach((e, i) => {
     const level = e.kind === 'fill' ? e.after! : e.before, next = list[i + 1], t = e.at.getTime(), end = next ? next.at.getTime() : now.getTime();
     if (level === 0) { if (next || b.active) spans.push([t, end]); return; }
-    if (!next || next.before > 0) return;
+    if (!next || next.before > 0 || next.emptied) return;
     found.push(next.at);
     // Mindestens so schnell muss sie leer geworden sein
     const days = Math.max((end - t) / DAY, 1e-6);

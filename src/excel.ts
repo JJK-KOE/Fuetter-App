@@ -1,4 +1,4 @@
-import { feedName, stockDays } from './feed';
+import { barrelFeed, feedName, stockDays } from './feed';
 import type { Period, Stats } from './stats';
 import type { Data } from './types';
 
@@ -23,8 +23,8 @@ export function workbook(data: Data, s: Stats, p: Period, now: Date): SheetDef[]
   const comps = c.components.filter(x => entries.some(e => e.parts?.[x.id])), comp = (id: string) => c.components.find(x => x.id === id)?.name ?? id;
   const month = (d: Date) => d.toLocaleDateString('de-DE', { month: '2-digit', year: 'numeric' }) + ' kg';
   return [
-    table('Tonnen', [['Tonne', 24], ['Liter', 9], ['Ziel %', 9], ['Stammjäger', 16], ['Status', 14], ['Befüllungen', 13], ['Futter kg', 12], ['Leere Tage (geschätzt)', 24], ['Leer angetroffen', 18], ...p.months.map(m => [month(m), 13] as [string, number])],
-      s.barrels.map(x => [x.b.name, x.b.liters, x.b.targetPct, who(x.b.ownerId), x.b.active ? 'in Betrieb' : 'stillgelegt', x.fills, x.kg, x.emptyDays, x.found, ...x.months])),
+    table('Tonnen', [['Tonne', 24], ['Liter', 9], ['Ziel %', 9], ['Stammjäger', 16], ['Futter', 22], ['Status', 14], ['Befüllungen', 13], ['Futter kg', 12], ['Leere Tage (geschätzt)', 24], ['Leer angetroffen', 18], ...p.months.map(m => [month(m), 13] as [string, number])],
+      s.barrels.map(x => [x.b.name, x.b.liters, x.b.targetPct, who(x.b.ownerId), feedName(barrelFeed(x.b, data.entries, c), c), x.b.active ? 'in Betrieb' : 'stillgelegt', x.fills, x.kg, x.emptyDays, x.found, ...x.months])),
     table('Jäger', [['Jäger', 20], ['Befüllungen', 13], ['Futter kg', 12], ['Füllstände gemeldet', 21]], s.hunters.map(h => [h.name, h.fills, h.kg, h.levels])),
     table('Einträge', [['Zeitpunkt', 18], ['Tonne', 24], ['Art', 12], ['Jäger', 16], ['Vorher %', 11], ['Nachher %', 11], ['Futter', 30], ['Gemischt mit', 30], ['Menge kg', 11], ...comps.map(x => [x.name + ' kg', 18] as [string, number]), ['Notiz', 40]],
       entries.map(e => [e.at, tonne(e.barrelId), e.kind === 'fill' ? 'Befüllung' : 'Füllstand', who(e.memberId), e.before, e.after, e.feedId && feedName(e.feedId, c), e.oldFeedId && feedName(e.oldFeedId, c), e.kg, ...comps.map(x => e.parts?.[x.id]), e.note])),

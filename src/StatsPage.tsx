@@ -34,7 +34,7 @@ export function StatsPage({ data, now, demo, back, toast }: Ctx) {
       : <p>{lasting.length ? 'Der erfasste Vorrat geht im nächsten Jahr nicht zu Ende.' : 'Noch kein Bestand erfasst.'}</p>}
     {first && !!lasting.length && <p>Reicht länger als ein Jahr oder wird nicht gebraucht: {lasting.map(x => comp(x.id)).join(', ')}.</p>}
     {!!open.length && <p>Noch nicht erfasst: {open.map(x => comp(x.id)).join(', ')}. Trag den Bestand unter „Futter“ ein.</p>}
-    <p className="hint">Geschätzt aus dem Verbrauch aller Tonnen und dem Futterplan.{!data.config.baseFrom && ' Solange der Tag der Umstellung fehlt, rechnet die App weiter mit dem bisherigen Futter.'}</p>
+    <p className="hint">Geschätzt aus dem Verbrauch aller Tonnen und dem Futterplan, geplante Umstellungen eingerechnet.</p>
     <h2>Rückblick</h2>
     <div className="seg" role="group" aria-label="Zeitraum">{[[1, 'Dieser Monat'], [3, '3 Monate'], [12, '12 Monate']].map(([v, t]) => <button key={v} aria-pressed={n === v} onClick={() => setN(v as number)}>{t}</button>)}</div>
     {!s.fills ? <p className="empty">In diesem Zeitraum gibt es noch keine Befüllungen.</p> : <>

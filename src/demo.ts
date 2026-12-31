@@ -1,3 +1,4 @@
+import { dayKey } from './logic';
 import { defaultConfig, type Backend, type Data, type Entry, type PushState } from './types';
 
 /** Beispieldaten im Arbeitsspeicher, für die Vorschau ohne Firebase */
@@ -6,7 +7,7 @@ export function demoBackend(): Backend {
   const names = ['Max', 'Hannes', 'Karl', 'Friedrich', 'Georg'];
   const members = names.map((name, i) => ({ id: 'm' + i, name, role: i ? 'jaeger' as const : 'admin' as const, active: true, absence: null }));
   const b = (i: number, name: string, liters: number, targetPct: number, owner: number) =>
-    ({ id: 'b' + i, name, liters, targetPct, ownerId: 'm' + owner, active: true, location: { lat: 51.73 + ((i * 37) % 11) / 700, lng: 7.645 + i / 220, accuracy: 6 }, createdBy: 'm0', createdAt: ago(90) });
+    ({ id: 'b' + i, name, liters, targetPct, ownerId: 'm' + owner, active: true, feedId: i > 5 ? 'weizen' : 'mais', feedIds: i === 2 ? ['mais'] : null, change: i === 3 ? { feedId: 'weizen', by: dayKey(ago(-40)) } : null, location: { lat: 51.73 + ((i * 37) % 11) / 700, lng: 7.645 + i / 220, accuracy: 6 }, createdBy: 'm0', createdAt: ago(90) });
   const barrels = [b(1, 'Alte Eiche', 30, 75, 0), b(2, 'Feldrand Nord', 120, 40, 1), b(3, 'Am Graben', 60, 60, 2), b(4, 'Remise', 30, 75, 3),
     b(5, 'Schilfkante', 120, 35, 4), b(6, 'Hohlweg', 60, 60, 0), b(7, 'Kiefernschonung', 30, 75, 1)];
   let push: PushState = 'off', n = 0;
