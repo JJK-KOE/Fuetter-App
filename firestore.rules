@@ -140,10 +140,10 @@ service cloud.firestore {
         && (resource.data.memberId == me() || isAdmin());
     }
 
-    // Handlungsbedarf: jeder meldet, jeder kann uebernehmen und erledigen
+    // Handlungsbedarf: jeder meldet, jeder kann uebernehmen, erledigen und loeschen
     match /issues/{id} {
       allow read: if isMember();
-      allow delete: if mayPurge(resource.data.barrelId);
+      allow delete: if isMember();
       allow create: if isMember()
         && request.resource.data.memberId == me()
         && request.resource.data.barrelId is string

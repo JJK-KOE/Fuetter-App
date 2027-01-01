@@ -202,7 +202,7 @@ function MapPage({ rows, go }: Ctx) {
 }
 
 function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }) {
-  const [sheet, setSheet] = useState<'claim' | 'feed' | Entry | null>(null);
+  const [sheet, setSheet] = useState<'claim' | 'feed' | Entry | null>(null), [drop, setDrop] = useState<Issue | null>(null);
   const f = forecast(b, data.entries, data.config, now), d = duty(b, data.members, data.claims, data.entries, now);
   const claim = activeClaim(b, data.claims, data.entries, now), mine = claim?.memberId === me.id;
   const name = (id: string) => data.members.find(m => m.id === id)?.name ?? 'Unbekannt';
@@ -232,7 +232,8 @@ function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }
         <p>{i.takenBy ? i.takenBy === me.id ? 'Du kümmerst dich darum' : `${name(i.takenBy)} kümmert sich darum` : 'Noch kümmert sich niemand'}</p>
         <div className="pair">{i.takenBy === me.id ? <button className="second" onClick={() => issue(i, { takenBy: null }, 'Wieder freigegeben.')}>Doch nicht</button>
           : <button className="second" disabled={!!i.takenBy} onClick={() => issue(i, { takenBy: me.id }, 'Eingetragen. Alle sehen, dass du dich kümmerst.')}>Ich mache das</button>}
-          <button className="second" onClick={() => issue(i, { doneBy: me.id, doneAt: new Date() }, 'Als erledigt markiert.')}>Erledigt</button></div></section>)}
+          <button className="second" onClick={() => issue(i, { doneBy: me.id, doneAt: new Date() }, 'Als erledigt markiert.')}>Erledigt</button></div>
+        <button className="plain" onClick={() => setDrop(i)}>Löschen</button></section>)}
       <p className="duty">{who(d, me)}{d.why !== 'owner' && <small>Stammjäger ist {name(b.ownerId)}</small>}</p>
       <button className="main" onClick={() => go({ p: 'fill', id: b.id })}>Befüllen</button>
       <div className="pair">
@@ -248,12 +249,15 @@ function Detail({ b, data, me, admin, now, go, back, save }: Ctx & { b: Barrel }
         {(e.memberId === me.id || admin) && <button className="plain" onClick={() => setSheet(e)}>Löschen</button>}</li>)}
         {!list.length && <li>Noch keine Einträge.</li>}</ul>
       {!!done.length && <><h2>Erledigter Handlungsbedarf</h2><ul className="log">{done.map(i => <li key={i.id}><div><strong>{i.text}</strong>
-        <small>Erledigt von {name(i.doneBy!)}{i.doneAt && `, ${long(i.doneAt)}`}</small></div><button className="plain" onClick={() => issue(i, { doneBy: null, doneAt: null }, 'Wieder offen.')}>Wieder öffnen</button></li>)}</ul></>}
+        <small>Erledigt von {name(i.doneBy!)}{i.doneAt && `, ${long(i.doneAt)}`}</small></div><div className="stack"><button className="plain" onClick={() => issue(i, { doneBy: null, doneAt: null }, 'Wieder offen.')}>Wieder öffnen</button><button className="plain" onClick={() => setDrop(i)}>Löschen</button></div></li>)}</ul></>}
       <h2>Standort</h2>
       <p>{b.location ? `${b.location.lat.toFixed(5)}, ${b.location.lng.toFixed(5)}` : 'Noch nicht gesetzt.'}</p>
       {moves.map(m => <p key={m.id}><small>Versetzt am {long(m.at)} von {name(m.memberId)}{m.from && `, vorher ${m.from.lat.toFixed(5)}, ${m.from.lng.toFixed(5)}`}</small></p>)}
       <button className="second" onClick={() => go({ p: 'edit', id: b.id })}>Tonne bearbeiten oder versetzen</button>
     </main>
+    {drop && <Sheet title="Handlungsbedarf löschen?" onClose={() => setDrop(null)}>
+      <p>„{drop.text}“ verschwindet bei allen Jägern und lässt sich nicht wiederherstellen.</p>
+      <button className="main" onClick={() => { save([{ type: 'delete', col: 'issues', id: drop.id }], 'Handlungsbedarf gelöscht.'); setDrop(null); }}>Endgültig löschen</button></Sheet>}
     {sheet === 'claim' && <Sheet title="Wann fährst du hin?" onClose={() => setSheet(null)}>
       <button className="main" onClick={() => take(dayKey(now))}>Heute</button>
       <button className="second" onClick={() => take(dayKey(day(1)))}>Morgen</button>
@@ -275,7 +279,7 @@ function Report({ b, me, back, save }: Ctx & { b: Barrel }) {
   const [text, setText] = useState('');
   return (<><Head title={`Handlungsbedarf ${b.name}`} back={back} /><main>
     <p>Alle Jäger werden informiert. Der Punkt bleibt offen, bis ihn jemand erledigt.</p>
-    <div className="chips">{['Tonne defekt', 'Tonne umgekippt', 'Wildschaden', 'Futter verdorben'].map(t => <button key={t} aria-pressed={text === t} onClick={() => setText(t)}>{t}</button>)}</div>
+    <div className="chips">{['Tonne defekt', 'Futter verdorben'].map(t => <button key={t} aria-pressed={text === t} onClick={() => setText(t)}>{t}</button>)}</div>
     <label>Was ist zu tun?<textarea rows={3} maxLength={500} value={text} onChange={e => setText(e.target.value)} /></label>
     <button className="main" disabled={!text.trim()} onClick={() => { save([issueOp(b.id, me.id, text.trim())], 'Handlungsbedarf gemeldet.'); back(); }}>Handlungsbedarf melden</button></main></>);
 }

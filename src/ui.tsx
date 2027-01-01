@@ -10,7 +10,8 @@ export function Drum({ level, target, size = 46 }: { level: number | null; targe
       <rect x="9" y={top} width="32" height={h} rx="3" className="d-in" />
       {level !== null && level > 0 && <rect x="9" y={y(level)} width="32" height={h * level / 100} rx="2" className="d-feed" />}
       {level === null && <text x="25" y="53" textAnchor="middle" className="d-q">?</text>}
-      <path d={`M5 ${y(target)}h12M33 ${y(target)}h12`} className="d-mark" />
+      {/* Bei 100 % läge die Zielmarke direkt unter dem Deckel */}
+      {target < 100 && <path d={`M5 ${y(target)}h12M33 ${y(target)}h12`} className="d-mark" />}
       <rect x="2" y="2" width="46" height="9" rx="3" className="d-lid" />
     </svg>
   );
